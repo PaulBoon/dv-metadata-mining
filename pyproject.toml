@@ -1,0 +1,28 @@
+[project]
+name = "dv-metadata-mining"
+version = "0.1.0"
+description = "Command line tool for ingesting JSON metadata files into Elasticsearch"
+readme = "README.md"
+authors = [
+    { name = "paulboon", email = "paul.boon@dans.knaw.nl" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "click>=8.5.1",
+    "elasticsearch>=9.5.1",
+]
+
+[project.scripts]
+dv-metadata-mining = "dv_metadata_mining.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.12.13,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

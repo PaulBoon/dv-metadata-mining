@@ -1,0 +1,69 @@
+"""Command line interface."""
+
+from pathlib import Path
+
+import click
+from elasticsearch import Elasticsearch
+from elasticsearch import exceptions as es_exceptions
+
+from .ingest import ingest_directory
+
+
+@click.group()
+def main() -> None:
+    """Dataverse metadata mining tools."""
+
+
+@main.command()
+@click.argument(
+    "directory",
+    type=click.Path(exists=True, file_okay=False, dir_okay=True, path_type=Path),
+)
+@click.option("--index", "-i", required=True, help="Target Elasticsearch index.")
+@click.option(
+    "--url",
+    envvar="ELASTICSEARCH_URL",
+    default="http://localhost:9200",
+    show_default=True,
+    help="Elasticsearch URL (env: ELASTICSEARCH_URL).",
+)
+@click.option(
+    "--api-key",
+    envvar="ELASTICSEARCH_API_KEY",
+    default=None,
+    help="Elasticsearch API key (env: ELASTICSEARCH_API_KEY).",
+)
+@click.option("--recursive", "-r", is_flag=True, help="Also search subdirectories.")
+@click.option(
+    "--batch-size",
+    type=click.IntRange(min=1),
+    default=500,
+    show_default=True,
+    help="Documents per bulk request.",
+)
+def ingest(
+    directory: Path,
+    index: str,
+    url: str,
+    api_key: str | None,
+    recursive: bool,
+    batch_size: int,
+) -> None:
+    """Ingest all JSON files in DIRECTORY into an Elasticsearch index."""
+    client = Elasticsearch(url, api_key=api_key)
+    try:
+        result = ingest_directory(client, directory, index, recursive, batch_size)
+    except es_exceptions.ConnectionError as e:
+        raise click.ClickException(f"Cannot connect to Elasticsearch at {url}: {e}")
+    finally:
+        client.close()
+
+    for error in result.errors:
+        click.echo(f"error: {error}", err=True)
+    click.echo(
+        f"Files found: {result.files_found}, failed: {result.files_failed}. "
+        f"Documents indexed: {result.documents_indexed}, "
+        f"failed: {result.documents_failed}."
+    )
+    if result.files_failed or result.documents_failed:
+        raise SystemExit(1)
