@@ -114,8 +114,13 @@ After:
 
 ### Geographic locations
 
-Locations are normalized in a separate step, `normalize_locations`, which runs
-after the flattening above. Dataverse stores `dccd-latitude` and
+Locations are normalized in separate steps that run after the flattening
+above: `normalize_locations` for points and `normalize_bounding_boxes` for
+boxes (see below).
+
+#### Points (`dccd-location`)
+
+`normalize_locations` handles the DCCD coordinates. Dataverse stores `dccd-latitude` and
 `dccd-longitude` (WGS84, the coordinate system of GPS) as text. For every
 entry of `dccd-location` the tool adds a `point`:
 
@@ -135,14 +140,14 @@ entry of `dccd-location` the tool adds a `point`:
 - An entry that is missing a coordinate, is not a number, or is out of range
   (latitude beyond ±90, longitude beyond ±180) gets no `point`, so
   Elasticsearch does not reject the whole dataset. It is reported on stderr as
-  `warning: <file>: dccd-location: not a WGS84 location ...`; warnings do not
+  `warning: <file>: dccd-location: not a valid WGS84 location ...`; warnings do not
   change the exit code. This happens for example with projected coordinates
   (Dutch RD or UTM) entered in the latitude and longitude fields; they are
   not converted, since the coordinate system cannot be known for certain.
 - Valid coordinates are not checked against a region: points outside the
   Netherlands are indexed as given.
 
-Which compound fields hold coordinates is set in `GEO_FIELDS` in
+Which compound fields hold points is set in `GEO_FIELDS` in
 [`dataverse.py`](src/dv_metadata_mining/dataverse.py), as (field, latitude
 field, longitude field), so other fields can be added there.
 
@@ -152,6 +157,49 @@ curl -s -H 'content-type: application/json' localhost:9200/dataverse/_search -d 
   '{"query":{"geo_distance":{"distance":"10km",
      "datasetVersion.metadataBlocks.dccd.dccd-location.point":{"lat":52.37,"lon":4.9}}}}'
 ```
+
+#### Bounding boxes (`geographicBoundingBox`)
+
+The `geospatial` metadata block has a compound field `geographicBoundingBox`
+with `westLongitude`, `eastLongitude`, `northLatitude` and `southLatitude`
+(WGS84). A dataset can have several boxes, which are all kept as a list.
+`normalize_bounding_boxes` adds an `envelope` to every box:
+
+```json
+"geographicBoundingBox": [{
+  "westLongitude": "3.3", "eastLongitude": "7.2",
+  "northLatitude": "53.5", "southLatitude": "50.7",
+  "envelope": {"type": "envelope", "coordinates": [[3.3, 53.5], [7.2, 50.7]]}
+}]
+```
+
+- `envelope` is a `geo_shape` (GeoJSON envelope: `[[west, north], [east,
+  south]]`). A box is an area, so search it with `geo_shape` queries using a
+  point or polygon and the relation `intersects`, `within`, `contains` or
+  `disjoint`. A dataset matches if any of its boxes does.
+- A box with west greater than east crosses the antimeridian (longitude 180)
+  and is indexed as such.
+- A box with zero width and height (west = east, north = south) is a point and
+  is kept.
+- Coordinates a hair beyond the range, such as `180.000000335`, are rounding
+  errors from GIS tools and are clamped to 180 (tolerance 0.001 degrees,
+  `COORDINATE_TOLERANCE`). This applies to points as well.
+- A box with a missing or non-numeric coordinate, a coordinate further out of
+  range, or north below south gets no `envelope` and a `warning:` on stderr
+  (as for points). It is not corrected, since it is unclear which value is
+  wrong.
+- The fields are set in `BOX_FIELDS` in `dataverse.py`.
+
+```bash
+# datasets with a bounding box that contains or touches a location
+curl -s -H 'content-type: application/json' localhost:9200/dataverse/_search -d \
+  '{"query":{"geo_shape":{"datasetVersion.metadataBlocks.geospatial.geographicBoundingBox.envelope":
+     {"shape":{"type":"point","coordinates":[5.1,52.1]},"relation":"intersects"}}}}'
+```
+
+A dataset with a very large box (e.g. the whole world) matches most point
+queries; combine with other criteria or use `within` to find boxes inside an
+area.
 
 ### Index mapping
 
@@ -166,6 +214,7 @@ guessing:
 | All other strings | `text` plus a `.keyword` sub-field (up to 8191 chars) | full-text search, and exact match/aggregations, e.g. on `citation.subject.keyword` |
 | `datasetVersion.files` | `nested` | a query can combine conditions on one file, e.g. restricted *and* PDF |
 | `dccd-location`: `point`, `dccd-latitude`, `dccd-longitude` | `geo_point`, `double` | geo queries and maps |
+| `geographicBoundingBox`: `envelope`, the four coordinates | `geo_shape`, `double` | area queries |
 | `filesize`, file `id`, `restricted` | `long`, `boolean` | numeric range queries |
 
 Compound fields such as `author` are plain objects, not `nested`: fields
@@ -205,7 +254,8 @@ above is also updated on an existing index. An index that already exists (for
 example created by an earlier version without the current mapping) is used as
 is. This can cause mapping conflicts, and it keeps old field types: an index
 created before the location fields were mapped has `dccd-latitude` and
-`dccd-longitude` as text and no `geo_point`. Re-create it with `--recreate`
+`dccd-longitude` as text and no `geo_point`, and likewise for the bounding box
+fields. Re-create it with `--recreate`
 (this deletes its documents; re-run the ingest afterwards, which is safe
 because ids are deterministic):
 

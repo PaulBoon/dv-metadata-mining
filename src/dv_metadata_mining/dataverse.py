@@ -16,6 +16,23 @@ DEFAULT_NESTED_LIMIT = 100_000
 # Each entry of such a field gets a ``point`` (geo_point) next to the values.
 GEO_FIELDS = (("dccd-location", "dccd-latitude", "dccd-longitude"),)
 
+# Compound fields that hold WGS84 bounding boxes:
+# (field, west longitude, east longitude, north latitude, south latitude).
+# Each entry gets an ``envelope`` (geo_shape).
+BOX_FIELDS = (
+    (
+        "geographicBoundingBox",
+        "westLongitude",
+        "eastLongitude",
+        "northLatitude",
+        "southLatitude",
+    ),
+)
+
+# Coordinates this close beyond the valid range (e.g. 180.000000335 from
+# rounding in GIS tools) are clamped instead of rejected.
+COORDINATE_TOLERANCE = 1e-3
+
 _DATE = {"type": "date", "ignore_malformed": True}
 _KEYWORD = {"type": "keyword"}
 
@@ -62,6 +79,18 @@ _VERSION_PROPERTIES = dict(
                     }
                 )
                 for field, lat, lon in GEO_FIELDS
+            }
+        ),
+        geospatial=_props(
+            **{
+                field: _props(
+                    **{
+                        key: {"type": "double", "ignore_malformed": True}
+                        for key in (west, east, north, south)
+                    },
+                    envelope={"type": "geo_shape"},
+                )
+                for field, west, east, north, south in BOX_FIELDS
             }
         ),
         dansDataVaultMetadata=_props(
@@ -142,14 +171,36 @@ def _safe_name(name: str) -> str:
 
 
 def _parse_coordinate(value: Any, limit: float) -> float | None:
-    """Return ``value`` as a number within +-``limit``, else None."""
+    """Return ``value`` as a number within +-``limit``, else None.
+
+    Accepts surrounding spaces and a decimal comma. A value just beyond the
+    limit (see ``COORDINATE_TOLERANCE``) is clamped to it.
+    """
     if isinstance(value, str):
         value = value.strip().replace(",", ".")
     try:
         number = float(value)
     except (TypeError, ValueError):
         return None
-    return number if math.isfinite(number) and abs(number) <= limit else None
+    if not math.isfinite(number) or abs(number) > limit + COORDINATE_TOLERANCE:
+        return None
+    return max(-limit, min(limit, number))
+
+
+def _entries(block: Any, field: str) -> list[dict[str, Any]]:
+    """The entries of a compound field, which may be a single object."""
+    value = block.get(field) if isinstance(block, dict) else None
+    if isinstance(value, dict):
+        value = [value]
+    return [e for e in value if isinstance(e, dict)] if isinstance(value, list) else []
+
+
+def _warn(
+    warnings: list[str] | None, field: str, entry: dict[str, Any], keys: tuple[str, ...]
+) -> None:
+    if warnings is not None and any(k in entry for k in keys):
+        values = ", ".join(f"{k}={entry.get(k)!r}" for k in keys)
+        warnings.append(f"{field}: not a valid WGS84 location, not indexed ({values})")
 
 
 def normalize_locations(
@@ -160,29 +211,47 @@ def normalize_locations(
     Works on normalized metadata blocks, in place. Latitude and longitude are
     stored as text in Dataverse and may use a decimal comma. Entries that are
     missing a coordinate or are outside the WGS84 range (for instance
-    projected coordinates in the wrong field) get no ``point``, so Elasticsearch
-    does not reject the whole document; they are reported in ``warnings``.
+    projected coordinates in the wrong field) get no ``point``, so
+    Elasticsearch does not reject the whole document; they are reported in
+    ``warnings``.
     """
     for block in blocks.values():
         for field, lat_key, lon_key in GEO_FIELDS:
-            entries = block.get(field)
-            if isinstance(entries, dict):
-                entries = [entries]
-            if not isinstance(entries, list):
-                continue
-            for entry in entries:
-                if not isinstance(entry, dict):
-                    continue
+            for entry in _entries(block, field):
                 lat = _parse_coordinate(entry.get(lat_key), 90)
                 lon = _parse_coordinate(entry.get(lon_key), 180)
                 if lat is not None and lon is not None:
                     entry["point"] = {"lat": lat, "lon": lon}
-                elif warnings is not None and (lat_key in entry or lon_key in entry):
-                    warnings.append(
-                        f"{field}: not a WGS84 location, not indexed as point "
-                        f"({lat_key}={entry.get(lat_key)!r}, "
-                        f"{lon_key}={entry.get(lon_key)!r})"
-                    )
+                else:
+                    _warn(warnings, field, entry, (lat_key, lon_key))
+
+
+def normalize_bounding_boxes(
+    blocks: dict[str, Any], warnings: list[str] | None = None
+) -> None:
+    """Add a GeoJSON ``envelope`` to each WGS84 bounding box entry.
+
+    Works on normalized metadata blocks, in place. The envelope is indexed as
+    a ``geo_shape``, so it can be searched with a point or an area. A box with
+    west greater than east crosses the antimeridian (longitude 180), which
+    Elasticsearch supports. Entries with a missing or out-of-range coordinate,
+    or with north below south, get no ``envelope`` and are reported in
+    ``warnings``.
+    """
+    for block in blocks.values():
+        for field, west_key, east_key, north_key, south_key in BOX_FIELDS:
+            for entry in _entries(block, field):
+                west = _parse_coordinate(entry.get(west_key), 180)
+                east = _parse_coordinate(entry.get(east_key), 180)
+                north = _parse_coordinate(entry.get(north_key), 90)
+                south = _parse_coordinate(entry.get(south_key), 90)
+                if None in (west, east, north, south) or north < south:
+                    _warn(warnings, field, entry, (west_key, east_key, north_key, south_key))
+                else:
+                    entry["envelope"] = {
+                        "type": "envelope",
+                        "coordinates": [[west, north], [east, south]],
+                    }
 
 
 def _normalize_version(version: Any, warnings: list[str] | None) -> Any:
@@ -198,6 +267,7 @@ def _normalize_version(version: Any, warnings: list[str] | None) -> Any:
             return version
         flat[_safe_name(name)] = {_safe_name(f["typeName"]): _unwrap_field(f) for f in fields}
     normalize_locations(flat, warnings)
+    normalize_bounding_boxes(flat, warnings)
     return {**version, "metadataBlocks": flat}
 
 
@@ -212,8 +282,9 @@ def normalize_dataverse(
     gives each field a stable name and type; compound fields become objects
     (or lists of objects) keyed by their child ``typeName``.
 
-    Location fields also get a geo point, see :func:`normalize_locations`;
-    problems are appended to ``warnings``. The API envelope
+    Location fields also get a geo point and bounding boxes a geo shape, see
+    :func:`normalize_locations` and :func:`normalize_bounding_boxes`; problems
+    are appended to ``warnings``. The API envelope
     ``{"status": "OK", "data": {...}}`` is removed. Documents without
     Dataverse metadata blocks are returned unchanged.
     """

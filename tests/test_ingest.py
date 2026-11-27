@@ -7,6 +7,7 @@ from click.testing import CliRunner
 from dv_metadata_mining.cli import main
 from dv_metadata_mining.dataverse import (
     INDEX_MAPPING,
+    normalize_bounding_boxes,
     normalize_dataverse,
     normalize_locations,
 )
@@ -258,7 +259,7 @@ def test_invalid_locations_get_no_point_and_a_warning(lat, lon):
     out = normalize_dataverse(location_doc(("52.0", "5.0"), (lat, lon)), warnings)
     assert "point" in locations(out)[0]
     assert "point" not in locations(out)[1]
-    assert len(warnings) == 1 and "not a WGS84 location" in warnings[0]
+    assert len(warnings) == 1 and "not a valid WGS84 location" in warnings[0]
 
 
 def test_normalize_locations_ignores_other_blocks():
@@ -273,3 +274,58 @@ def test_ingest_reports_location_warnings(tmp_path):
         result = ingest_directory(MagicMock(), tmp_path, "idx")
     assert result.warnings[0].startswith("d.json: dccd-location")
     assert "point" not in locations(fake_bulk.actions[0]["_source"])[0]
+
+
+BOX_KEYS = ("westLongitude", "eastLongitude", "northLatitude", "southLatitude")
+
+
+def box_doc(*boxes):
+    entries = [
+        {k: {"typeName": k, "typeClass": "primitive", "value": v} for k, v in zip(BOX_KEYS, b)}
+        for b in boxes
+    ]
+    field = {"typeName": "geographicBoundingBox", "typeClass": "compound", "value": entries}
+    return {"datasetVersion": {"metadataBlocks": {"geospatial": {"fields": [field]}}}}
+
+
+def boxes(doc):
+    return doc["datasetVersion"]["metadataBlocks"]["geospatial"]["geographicBoundingBox"]
+
+
+def test_bounding_boxes_get_envelopes():
+    out = normalize_dataverse(box_doc(("3.3", "7.2", "53.5", "50.7"), ("-180", "180.000000335", "77.7", "41.2")))
+    assert [b["envelope"] for b in boxes(out)] == [
+        {"type": "envelope", "coordinates": [[3.3, 53.5], [7.2, 50.7]]},
+        {"type": "envelope", "coordinates": [[-180.0, 77.7], [180.0, 41.2]]},
+    ]
+    assert boxes(out)[0]["westLongitude"] == "3.3"
+
+
+def test_bounding_box_crossing_antimeridian_and_degenerate_are_kept():
+    out = normalize_dataverse(box_doc(("170", "-170", "10", "-10"), ("5", "5", "9", "9")))
+    assert all("envelope" in b for b in boxes(out))
+    assert boxes(out)[0]["envelope"]["coordinates"] == [[170.0, 10.0], [-170.0, -10.0]]
+
+
+@pytest.mark.parametrize(
+    "box",
+    [
+        ("3", "7", "50", "53"),  # north below south
+        ("3", "7", "95", "50"),
+        ("3", "190", "53", "50"),
+        ("3", "", "53", "50"),
+        ("x", "7", "53", "50"),
+    ],
+)
+def test_invalid_bounding_boxes_get_no_envelope_and_a_warning(box):
+    warnings = []
+    out = normalize_dataverse(box_doc(("3", "7", "53", "50"), box), warnings)
+    assert "envelope" in boxes(out)[0]
+    assert "envelope" not in boxes(out)[1]
+    assert len(warnings) == 1 and "geographicBoundingBox" in warnings[0]
+
+
+def test_normalize_bounding_boxes_ignores_other_blocks():
+    blocks = {"geospatial": {"geographicBoundingBox": "odd"}, "citation": {}}
+    normalize_bounding_boxes(blocks)
+    assert blocks["geospatial"] == {"geographicBoundingBox": "odd"}
