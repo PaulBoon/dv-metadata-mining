@@ -5,7 +5,11 @@ import pytest
 from click.testing import CliRunner
 
 from dv_metadata_mining.cli import main
-from dv_metadata_mining.dataverse import INDEX_MAPPING, normalize_dataverse
+from dv_metadata_mining.dataverse import (
+    INDEX_MAPPING,
+    normalize_dataverse,
+    normalize_locations,
+)
 from dv_metadata_mining.ingest import (
     find_json_files,
     ingest_directory,
@@ -218,3 +222,54 @@ def test_prepare_index_recreate_deletes_first():
     assert prepare_index(client, "idx", recreate=True) is True
     client.indices.delete.assert_called_once_with(index="idx")
     client.indices.create.assert_called_once()
+
+
+def location_doc(*pairs):
+    entries = [
+        {
+            k: {"typeName": k, "typeClass": "primitive", "value": v}
+            for k, v in (("dccd-latitude", lat), ("dccd-longitude", lon))
+        }
+        for lat, lon in pairs
+    ]
+    field = {"typeName": "dccd-location", "typeClass": "compound", "value": entries}
+    return {"datasetVersion": {"metadataBlocks": {"dccd": {"fields": [field]}}}}
+
+
+def locations(doc):
+    return doc["datasetVersion"]["metadataBlocks"]["dccd"]["dccd-location"]
+
+
+def test_locations_get_wgs84_point():
+    out = normalize_dataverse(location_doc(("52.67", "5.09"), (" 51,5 ", "4,25")))
+    assert [e["point"] for e in locations(out)] == [
+        {"lat": 52.67, "lon": 5.09},
+        {"lat": 51.5, "lon": 4.25},
+    ]
+    assert locations(out)[0]["dccd-latitude"] == "52.67"
+
+
+@pytest.mark.parametrize(
+    "lat, lon",
+    [("168115.0", "462054.0"), ("52.1", "181"), ("", "5.0"), ("abc", "5"), ("nan", "5")],
+)
+def test_invalid_locations_get_no_point_and_a_warning(lat, lon):
+    warnings = []
+    out = normalize_dataverse(location_doc(("52.0", "5.0"), (lat, lon)), warnings)
+    assert "point" in locations(out)[0]
+    assert "point" not in locations(out)[1]
+    assert len(warnings) == 1 and "not a WGS84 location" in warnings[0]
+
+
+def test_normalize_locations_ignores_other_blocks():
+    blocks = {"citation": {"title": "x"}, "dccd": {"dccd-location": "odd"}}
+    normalize_locations(blocks)
+    assert blocks == {"citation": {"title": "x"}, "dccd": {"dccd-location": "odd"}}
+
+
+def test_ingest_reports_location_warnings(tmp_path):
+    (tmp_path / "d.json").write_text(json.dumps(location_doc(("5131905.0", "486845.0"))))
+    with patch("dv_metadata_mining.ingest.helpers.streaming_bulk", fake_bulk):
+        result = ingest_directory(MagicMock(), tmp_path, "idx")
+    assert result.warnings[0].startswith("d.json: dccd-location")
+    assert "point" not in locations(fake_bulk.actions[0]["_source"])[0]

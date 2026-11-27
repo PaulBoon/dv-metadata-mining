@@ -17,6 +17,7 @@ class IngestResult:
     files_failed: int = 0
     documents_indexed: int = 0
     documents_failed: int = 0
+    warnings: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
 
@@ -60,7 +61,9 @@ def _actions(
             continue
         for doc_id, doc in docs:
             if normalize:
-                doc = normalize_dataverse(doc)
+                warnings: list[str] = []
+                doc = normalize_dataverse(doc, warnings)
+                result.warnings += [f"{doc_id}: {w}" for w in warnings]
             yield {"_index": index, "_id": doc_id, "_source": doc}
 
 

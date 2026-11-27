@@ -91,6 +91,8 @@ def ingest(
     finally:
         client.close()
 
+    for warning in result.warnings:
+        click.echo(f"warning: {warning}", err=True)
     for error in result.errors:
         click.echo(f"error: {error}", err=True)
     click.echo(

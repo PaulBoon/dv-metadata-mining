@@ -112,6 +112,47 @@ After:
 }}}}
 ```
 
+### Geographic locations
+
+Locations are normalized in a separate step, `normalize_locations`, which runs
+after the flattening above. Dataverse stores `dccd-latitude` and
+`dccd-longitude` (WGS84, the coordinate system of GPS) as text. For every
+entry of `dccd-location` the tool adds a `point`:
+
+```json
+"dccd-location": [{
+  "dccd-latitude": "52.67438151550675",
+  "dccd-longitude": "5.095091125206797",
+  "point": {"lat": 52.67438151550675, "lon": 5.095091125206797}
+}]
+```
+
+- `point` is a `geo_point`, so you can use `geo_distance` and bounding box
+  queries, and show the datasets on a map in Kibana (*Maps*, using the
+  `datasetVersion.metadataBlocks.dccd.dccd-location.point` field). The original
+  latitude and longitude are kept, mapped as `double`.
+- Surrounding spaces and a decimal comma (`52,67`) are accepted.
+- An entry that is missing a coordinate, is not a number, or is out of range
+  (latitude beyond ±90, longitude beyond ±180) gets no `point`, so
+  Elasticsearch does not reject the whole dataset. It is reported on stderr as
+  `warning: <file>: dccd-location: not a WGS84 location ...`; warnings do not
+  change the exit code. This happens for example with projected coordinates
+  (Dutch RD or UTM) entered in the latitude and longitude fields; they are
+  not converted, since the coordinate system cannot be known for certain.
+- Valid coordinates are not checked against a region: points outside the
+  Netherlands are indexed as given.
+
+Which compound fields hold coordinates is set in `GEO_FIELDS` in
+[`dataverse.py`](src/dv_metadata_mining/dataverse.py), as (field, latitude
+field, longitude field), so other fields can be added there.
+
+```bash
+# datasets within 10 km of a point
+curl -s -H 'content-type: application/json' localhost:9200/dataverse/_search -d \
+  '{"query":{"geo_distance":{"distance":"10km",
+     "datasetVersion.metadataBlocks.dccd.dccd-location.point":{"lat":52.37,"lon":4.9}}}}'
+```
+
 ### Index mapping
 
 A new index gets an explicit mapping (`INDEX_MAPPING`) instead of dynamic
@@ -124,6 +165,7 @@ guessing:
 | Identifiers and codes (`identifier`, `persistentUrl`, `versionState`, license ids, file `md5`, `contentType`, DANS PIDs, ...) | `keyword` | exact match and aggregations |
 | All other strings | `text` plus a `.keyword` sub-field (up to 8191 chars) | full-text search, and exact match/aggregations, e.g. on `citation.subject.keyword` |
 | `datasetVersion.files` | `nested` | a query can combine conditions on one file, e.g. restricted *and* PDF |
+| `dccd-location`: `point`, `dccd-latitude`, `dccd-longitude` | `geo_point`, `double` | geo queries and maps |
 | `filesize`, file `id`, `restricted` | `long`, `boolean` | numeric range queries |
 
 Compound fields such as `author` are plain objects, not `nested`: fields
@@ -159,7 +201,9 @@ document and the rest is still ingested.
 ### Existing indexes
 
 The mapping is only applied when the index is created (only the nested limit
-above is also updated on an existing index). An index that already
+above is also updated on an existing index). This includes the location
+fields: an index created before they existed has `dccd-latitude` and
+`dccd-longitude` as text, so use `--recreate` to get the `geo_point`. An index that already
 exists (for example created by an earlier run without it) is used as is, which
 can cause mapping conflicts. Re-create it with `--recreate` (this deletes its
 documents; re-run the ingest afterwards, which is safe because ids are
