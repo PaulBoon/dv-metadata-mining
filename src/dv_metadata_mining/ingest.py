@@ -8,6 +8,8 @@ from typing import Any
 
 from elasticsearch import Elasticsearch, helpers
 
+from .dataverse import INDEX_MAPPING, normalize_dataverse
+
 
 @dataclass
 class IngestResult:
@@ -42,42 +44,6 @@ def load_documents(path: Path, root: Path) -> list[tuple[str, dict[str, Any]]]:
     raise ValueError("top level must be a JSON object or an array of objects")
 
 
-def _unwrap_field(field: dict[str, Any]) -> Any:
-    value = field.get("value")
-    if field.get("typeClass") != "compound":
-        return value
-    if isinstance(value, list):
-        return [_unwrap_compound(v) for v in value]
-    return _unwrap_compound(value)
-
-
-def _unwrap_compound(value: Any) -> Any:
-    if not isinstance(value, dict):
-        return value
-    return {k: _unwrap_field(v) if isinstance(v, dict) else v for k, v in value.items()}
-
-
-def normalize_dataverse(doc: dict[str, Any]) -> dict[str, Any]:
-    """Flatten Dataverse metadata blocks to ``{block: {typeName: value}}``.
-
-    In Dataverse JSON a field's ``value`` is a string, list or object
-    depending on the field, which makes Elasticsearch reject documents with
-    mapping conflicts. Unwrapping the ``{typeName, typeClass, value}`` wrappers
-    gives each field a stable name and type. Other documents are returned as is.
-    """
-    version = doc.get("datasetVersion")
-    blocks = version.get("metadataBlocks") if isinstance(version, dict) else None
-    if not isinstance(blocks, dict):
-        return doc
-    flat = {}
-    for name, block in blocks.items():
-        fields = block.get("fields") if isinstance(block, dict) else None
-        if not isinstance(fields, list):
-            return doc
-        flat[name] = {f["typeName"]: _unwrap_field(f) for f in fields}
-    return {**doc, "datasetVersion": {**version, "metadataBlocks": flat}}
-
-
 def _actions(
     files: list[Path],
     root: Path,
@@ -98,6 +64,23 @@ def _actions(
             yield {"_index": index, "_id": doc_id, "_source": doc}
 
 
+def prepare_index(
+    client: Elasticsearch, index: str, recreate: bool = False, dataverse: bool = True
+) -> bool:
+    """Create ``index``, with the Dataverse mapping if ``dataverse`` is set.
+
+    An existing index is kept as is unless ``recreate`` is set. Returns True
+    if the index was created.
+    """
+    exists = client.indices.exists(index=index).body
+    if exists and not recreate:
+        return False
+    if exists:
+        client.indices.delete(index=index)
+    client.indices.create(index=index, mappings=INDEX_MAPPING if dataverse else None)
+    return True
+
+
 def ingest_directory(
     client: Elasticsearch,
     directory: Path,
@@ -105,8 +88,15 @@ def ingest_directory(
     recursive: bool = False,
     batch_size: int = 500,
     normalize: bool = True,
+    recreate: bool = False,
 ) -> IngestResult:
-    """Index every JSON file in ``directory`` into ``index``."""
+    """Index every JSON file in ``directory`` into ``index``.
+
+    With ``normalize``, Dataverse metadata is flattened and a new index gets
+    the Dataverse mapping (see :mod:`dv_metadata_mining.dataverse`).
+    """
+    if normalize or recreate:
+        prepare_index(client, index, recreate, dataverse=normalize)
     files = find_json_files(directory, recursive)
     result = IngestResult(files_found=len(files))
     actions = _actions(files, directory, index, result, normalize)

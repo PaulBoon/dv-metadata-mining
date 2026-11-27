@@ -45,7 +45,12 @@ def main() -> None:
     "--normalize/--raw",
     default=True,
     show_default=True,
-    help="Flatten Dataverse metadata blocks before indexing.",
+    help="Flatten Dataverse metadata and use the Dataverse index mapping.",
+)
+@click.option(
+    "--recreate",
+    is_flag=True,
+    help="Delete and recreate the index first (applies the Dataverse mapping).",
 )
 def ingest(
     directory: Path,
@@ -55,13 +60,18 @@ def ingest(
     recursive: bool,
     batch_size: int,
     normalize: bool,
+    recreate: bool,
 ) -> None:
     """Ingest all JSON files in DIRECTORY into an Elasticsearch index."""
     client = Elasticsearch(url, api_key=api_key)
     try:
-        result = ingest_directory(client, directory, index, recursive, batch_size, normalize)
+        result = ingest_directory(
+            client, directory, index, recursive, batch_size, normalize, recreate
+        )
     except es_exceptions.ConnectionError as e:
         raise click.ClickException(f"Cannot connect to Elasticsearch at {url}: {e}")
+    except es_exceptions.ApiError as e:
+        raise click.ClickException(f"Elasticsearch error: {e}")
     finally:
         client.close()
 

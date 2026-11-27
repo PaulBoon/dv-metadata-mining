@@ -1,15 +1,16 @@
 import json
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from click.testing import CliRunner
 
 from dv_metadata_mining.cli import main
+from dv_metadata_mining.dataverse import INDEX_MAPPING, normalize_dataverse
 from dv_metadata_mining.ingest import (
     find_json_files,
     ingest_directory,
     load_documents,
-    normalize_dataverse,
+    prepare_index,
 )
 
 
@@ -58,7 +59,7 @@ def fake_bulk(client, actions, **kwargs):
 def test_ingest_directory_builds_actions_and_skips_invalid(data_dir):
     (data_dir / "bad.json").write_text("{not json")
     with patch("dv_metadata_mining.ingest.helpers.streaming_bulk", fake_bulk):
-        result = ingest_directory(object(), data_dir, "idx", recursive=True)
+        result = ingest_directory(MagicMock(), data_dir, "idx", recursive=True)
 
     ids = [a["_id"] for a in fake_bulk.actions]
     assert ids == ["a.json", "list.json#0", "list.json#1", "sub/b.json"]
@@ -75,13 +76,16 @@ def test_ingest_directory_counts_failed_documents(data_dir):
             yield False, {"index": {"error": "boom"}}
 
     with patch("dv_metadata_mining.ingest.helpers.streaming_bulk", failing_bulk):
-        result = ingest_directory(object(), data_dir, "idx")
+        result = ingest_directory(MagicMock(), data_dir, "idx")
     assert result.documents_failed == 3
     assert result.documents_indexed == 0
 
 
 def test_cli_ingest_success(data_dir):
-    with patch("dv_metadata_mining.ingest.helpers.streaming_bulk", fake_bulk):
+    with (
+        patch("dv_metadata_mining.cli.Elasticsearch"),
+        patch("dv_metadata_mining.ingest.helpers.streaming_bulk", fake_bulk),
+    ):
         res = CliRunner().invoke(main, ["ingest", str(data_dir), "--index", "idx"])
     assert res.exit_code == 0, res.output
     assert "Documents indexed: 3" in res.output
@@ -89,7 +93,10 @@ def test_cli_ingest_success(data_dir):
 
 def test_cli_exit_code_on_invalid_file(data_dir):
     (data_dir / "bad.json").write_text("nope")
-    with patch("dv_metadata_mining.ingest.helpers.streaming_bulk", fake_bulk):
+    with (
+        patch("dv_metadata_mining.cli.Elasticsearch"),
+        patch("dv_metadata_mining.ingest.helpers.streaming_bulk", fake_bulk),
+    ):
         res = CliRunner().invoke(main, ["ingest", str(data_dir), "-i", "idx"])
     assert res.exit_code == 1
 
@@ -153,9 +160,54 @@ def test_normalize_leaves_other_documents_untouched():
 def test_ingest_normalizes_unless_raw(tmp_path):
     (tmp_path / "d.json").write_text(json.dumps(DATAVERSE_DOC))
     with patch("dv_metadata_mining.ingest.helpers.streaming_bulk", fake_bulk):
-        ingest_directory(object(), tmp_path, "idx")
+        ingest_directory(MagicMock(), tmp_path, "idx")
         normalized = fake_bulk.actions[0]["_source"]
-        ingest_directory(object(), tmp_path, "idx", normalize=False)
+        ingest_directory(MagicMock(), tmp_path, "idx", normalize=False)
         raw = fake_bulk.actions[0]["_source"]
     assert normalized["datasetVersion"]["metadataBlocks"]["citation"]["title"] == "T"
     assert raw == DATAVERSE_DOC
+
+
+def test_normalize_unwraps_api_envelope_and_latest_version():
+    doc = {
+        "status": "OK",
+        "data": {"latestVersion": DATAVERSE_DOC["datasetVersion"], "id": 7},
+    }
+    out = normalize_dataverse(doc)
+    assert out["id"] == 7
+    assert out["latestVersion"]["metadataBlocks"]["citation"]["title"] == "T"
+
+
+def test_normalize_replaces_dots_in_field_names():
+    doc = {
+        "datasetVersion": {
+            "metadataBlocks": {
+                "my.block": {
+                    "fields": [{"typeName": "a.b", "typeClass": "primitive", "value": "v"}]
+                }
+            }
+        }
+    }
+    assert normalize_dataverse(doc)["datasetVersion"]["metadataBlocks"] == {
+        "my_block": {"a_b": "v"}
+    }
+
+
+def test_prepare_index_creates_with_mapping_only_when_missing():
+    client = MagicMock()
+    client.indices.exists.return_value.body = False
+    assert prepare_index(client, "idx") is True
+    client.indices.create.assert_called_once_with(index="idx", mappings=INDEX_MAPPING)
+
+    client = MagicMock()
+    client.indices.exists.return_value.body = True
+    assert prepare_index(client, "idx") is False
+    client.indices.create.assert_not_called()
+
+
+def test_prepare_index_recreate_deletes_first():
+    client = MagicMock()
+    client.indices.exists.return_value.body = True
+    assert prepare_index(client, "idx", recreate=True) is True
+    client.indices.delete.assert_called_once_with(index="idx")
+    client.indices.create.assert_called_once()
