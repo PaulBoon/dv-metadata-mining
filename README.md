@@ -200,14 +200,14 @@ document and the rest is still ingested.
 
 ### Existing indexes
 
-The mapping is only applied when the index is created (only the nested limit
-above is also updated on an existing index). This includes the location
-fields: an index created before they existed has `dccd-latitude` and
-`dccd-longitude` as text, so use `--recreate` to get the `geo_point`. An index that already
-exists (for example created by an earlier run without it) is used as is, which
-can cause mapping conflicts. Re-create it with `--recreate` (this deletes its
-documents; re-run the ingest afterwards, which is safe because ids are
-deterministic):
+The mapping is only applied when the index is created; only the nested limit
+above is also updated on an existing index. An index that already exists (for
+example created by an earlier version without the current mapping) is used as
+is. This can cause mapping conflicts, and it keeps old field types: an index
+created before the location fields were mapped has `dccd-latitude` and
+`dccd-longitude` as text and no `geo_point`. Re-create it with `--recreate`
+(this deletes its documents; re-run the ingest afterwards, which is safe
+because ids are deterministic):
 
 ```bash
 uv run dv-metadata-mining ingest ./data -i dataverse -r --recreate
