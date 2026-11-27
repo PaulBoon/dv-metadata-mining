@@ -5,7 +5,12 @@ import pytest
 from click.testing import CliRunner
 
 from dv_metadata_mining.cli import main
-from dv_metadata_mining.ingest import find_json_files, ingest_directory, load_documents
+from dv_metadata_mining.ingest import (
+    find_json_files,
+    ingest_directory,
+    load_documents,
+    normalize_dataverse,
+)
 
 
 @pytest.fixture
@@ -92,3 +97,65 @@ def test_cli_exit_code_on_invalid_file(data_dir):
 def test_cli_requires_index(data_dir):
     res = CliRunner().invoke(main, ["ingest", str(data_dir)])
     assert res.exit_code == 2
+
+
+DATAVERSE_DOC = {
+    "id": 1,
+    "datasetVersion": {
+        "metadataBlocks": {
+            "citation": {
+                "fields": [
+                    {"typeName": "title", "typeClass": "primitive", "value": "T"},
+                    {
+                        "typeName": "author",
+                        "typeClass": "compound",
+                        "multiple": True,
+                        "value": [
+                            {
+                                "authorName": {
+                                    "typeName": "authorName",
+                                    "typeClass": "primitive",
+                                    "value": "Doe, J",
+                                }
+                            }
+                        ],
+                    },
+                    {
+                        "typeName": "subject",
+                        "typeClass": "controlledVocabulary",
+                        "value": ["Law"],
+                    },
+                ]
+            }
+        }
+    },
+}
+
+
+def test_normalize_dataverse_flattens_fields():
+    out = normalize_dataverse(DATAVERSE_DOC)
+    assert out["datasetVersion"]["metadataBlocks"] == {
+        "citation": {
+            "title": "T",
+            "author": [{"authorName": "Doe, J"}],
+            "subject": ["Law"],
+        }
+    }
+    assert out["id"] == 1
+
+
+def test_normalize_leaves_other_documents_untouched():
+    doc = {"title": "x", "datasetVersion": {"metadataBlocks": "odd"}}
+    assert normalize_dataverse(doc) == doc
+    assert normalize_dataverse({"a": 1}) == {"a": 1}
+
+
+def test_ingest_normalizes_unless_raw(tmp_path):
+    (tmp_path / "d.json").write_text(json.dumps(DATAVERSE_DOC))
+    with patch("dv_metadata_mining.ingest.helpers.streaming_bulk", fake_bulk):
+        ingest_directory(object(), tmp_path, "idx")
+        normalized = fake_bulk.actions[0]["_source"]
+        ingest_directory(object(), tmp_path, "idx", normalize=False)
+        raw = fake_bulk.actions[0]["_source"]
+    assert normalized["datasetVersion"]["metadataBlocks"]["citation"]["title"] == "T"
+    assert raw == DATAVERSE_DOC

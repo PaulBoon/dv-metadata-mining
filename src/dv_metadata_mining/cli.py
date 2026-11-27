@@ -41,6 +41,12 @@ def main() -> None:
     show_default=True,
     help="Documents per bulk request.",
 )
+@click.option(
+    "--normalize/--raw",
+    default=True,
+    show_default=True,
+    help="Flatten Dataverse metadata blocks before indexing.",
+)
 def ingest(
     directory: Path,
     index: str,
@@ -48,11 +54,12 @@ def ingest(
     api_key: str | None,
     recursive: bool,
     batch_size: int,
+    normalize: bool,
 ) -> None:
     """Ingest all JSON files in DIRECTORY into an Elasticsearch index."""
     client = Elasticsearch(url, api_key=api_key)
     try:
-        result = ingest_directory(client, directory, index, recursive, batch_size)
+        result = ingest_directory(client, directory, index, recursive, batch_size, normalize)
     except es_exceptions.ConnectionError as e:
         raise click.ClickException(f"Cannot connect to Elasticsearch at {url}: {e}")
     finally:

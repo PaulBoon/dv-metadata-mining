@@ -31,6 +31,7 @@ uv run dv-metadata-mining ingest DIRECTORY --index my-index [options]
 | `--url` | Elasticsearch URL, default `http://localhost:9200` (env `ELASTICSEARCH_URL`) |
 | `--api-key` | API key for secured clusters (env `ELASTICSEARCH_API_KEY`) |
 | `-r, --recursive` | Also ingest `.json` files in subdirectories |
+| `--normalize / --raw` | Flatten Dataverse metadata blocks (default) or index documents unchanged |
 | `--batch-size` | Documents per bulk request, default 500 |
 
 Example:
@@ -50,6 +51,14 @@ Also runnable as `uv run python -m dv_metadata_mining ingest ...`.
 - Document ids are deterministic (`relative/path.json`, or
   `relative/path.json#<index>` for arrays), so re-running the ingest updates
   documents rather than duplicating them.
+- Dataverse dataset exports are normalized by default: the
+  `{typeName, typeClass, value}` wrappers in `datasetVersion.metadataBlocks`
+  are unwrapped, so a field becomes e.g.
+  `datasetVersion.metadataBlocks.citation.title` and compound fields become
+  objects (`author: [{authorName: ...}]`). Without this, Elasticsearch rejects
+  the documents because `value` is a string in some fields and an object in
+  others. Use `--raw` to disable. If an index was already created from
+  un-normalized documents, delete it first (`curl -XDELETE localhost:9200/<index>`).
 - Invalid files are reported on stderr and skipped; the rest is still ingested.
 - Exit code is `1` if any file or document failed, `0` otherwise, `2` for
   usage errors.
