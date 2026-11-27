@@ -7,6 +7,10 @@ from typing import Any
 # called "latestVersion" in API responses, which are wrapped in {"data": ...}.
 VERSION_KEYS = ("datasetVersion", "latestVersion")
 
+# Elasticsearch allows 10000 nested objects per document by default, but
+# datasets with more files than that exist; each file is one nested object.
+DEFAULT_NESTED_LIMIT = 100_000
+
 _DATE = {"type": "date", "ignore_malformed": True}
 _KEYWORD = {"type": "keyword"}
 

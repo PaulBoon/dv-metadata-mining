@@ -8,7 +8,7 @@ from typing import Any
 
 from elasticsearch import Elasticsearch, helpers
 
-from .dataverse import INDEX_MAPPING, normalize_dataverse
+from .dataverse import DEFAULT_NESTED_LIMIT, INDEX_MAPPING, normalize_dataverse
 
 
 @dataclass
@@ -65,19 +65,30 @@ def _actions(
 
 
 def prepare_index(
-    client: Elasticsearch, index: str, recreate: bool = False, dataverse: bool = True
+    client: Elasticsearch,
+    index: str,
+    recreate: bool = False,
+    dataverse: bool = True,
+    nested_limit: int = DEFAULT_NESTED_LIMIT,
 ) -> bool:
     """Create ``index``, with the Dataverse mapping if ``dataverse`` is set.
 
-    An existing index is kept as is unless ``recreate`` is set. Returns True
-    if the index was created.
+    An existing index is kept as is unless ``recreate`` is set, except that its
+    nested objects limit is raised to ``nested_limit`` for Dataverse ingests,
+    so datasets with many files fit. Returns True if the index was created.
     """
     exists = client.indices.exists(index=index).body
+    settings = {"index.mapping.nested_objects.limit": nested_limit}
     if exists and not recreate:
+        if dataverse:
+            client.indices.put_settings(index=index, settings=settings)
         return False
     if exists:
         client.indices.delete(index=index)
-    client.indices.create(index=index, mappings=INDEX_MAPPING if dataverse else None)
+    if dataverse:
+        client.indices.create(index=index, mappings=INDEX_MAPPING, settings=settings)
+    else:
+        client.indices.create(index=index)
     return True
 
 
@@ -89,6 +100,7 @@ def ingest_directory(
     batch_size: int = 500,
     normalize: bool = True,
     recreate: bool = False,
+    nested_limit: int = DEFAULT_NESTED_LIMIT,
 ) -> IngestResult:
     """Index every JSON file in ``directory`` into ``index``.
 
@@ -96,7 +108,7 @@ def ingest_directory(
     the Dataverse mapping (see :mod:`dv_metadata_mining.dataverse`).
     """
     if normalize or recreate:
-        prepare_index(client, index, recreate, dataverse=normalize)
+        prepare_index(client, index, recreate, normalize, nested_limit)
     files = find_json_files(directory, recursive)
     result = IngestResult(files_found=len(files))
     actions = _actions(files, directory, index, result, normalize)

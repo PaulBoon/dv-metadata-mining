@@ -12,10 +12,13 @@ Elasticsearch index.
 
 ```bash
 uv sync
-docker compose up -d      # Elasticsearch 9 on http://localhost:9200
+docker compose up -d      # Elasticsearch 9 on :9200 and Kibana on :5601
 ```
 
-Wait until the service is healthy (`docker compose ps`). Security is disabled
+Wait until the services are up (`docker compose ps`; Kibana needs about a
+minute before http://localhost:5601 responds). In Kibana, create a data view
+for your index under *Stack Management → Data Views* to browse the documents
+in *Discover*. Security is disabled
 in `docker-compose.yml`; this is for local development only. Data is kept in
 the `esdata` volume (`docker compose down -v` removes it).
 
@@ -33,6 +36,7 @@ uv run dv-metadata-mining ingest DIRECTORY --index my-index [options]
 | `-r, --recursive` | Also ingest `.json` files in subdirectories |
 | `--normalize / --raw` | Normalize Dataverse JSON and use the Dataverse index mapping (default), or index documents unchanged with dynamic mapping. See [Dataverse normalization](#dataverse-normalization) |
 | `--recreate` | Delete and recreate the index first, so the current mapping is applied |
+| `--max-nested-objects` | Elasticsearch limit of nested objects (files) per dataset, default 100000. See [Datasets with many files](#datasets-with-many-files) |
 | `--batch-size` | Documents per bulk request, default 500 |
 
 Example:
@@ -140,9 +144,22 @@ curl -s -H 'content-type: application/json' localhost:9200/dataverse/_search -d 
      {"term":{"datasetVersion.files.dataFile.contentType":"application/pdf"}}]}}}}}'
 ```
 
+### Datasets with many files
+
+Every file in `datasetVersion.files` is a nested object, and Elasticsearch
+allows only 10000 nested objects per document by default; larger datasets fail
+with `The number of nested documents has exceeded the allowed limit of
+[10000]`. The tool therefore sets `index.mapping.nested_objects.limit` to
+100000 when it creates the index, and raises it on an existing index too
+(it is a dynamic setting, so no re-creation is needed). Change it with
+`--max-nested-objects`. Datasets with very many files make large documents
+and slow queries on `files`; a dataset above the limit is reported as a failed
+document and the rest is still ingested.
+
 ### Existing indexes
 
-The mapping is only applied when the index is created. An index that already
+The mapping is only applied when the index is created (only the nested limit
+above is also updated on an existing index). An index that already
 exists (for example created by an earlier run without it) is used as is, which
 can cause mapping conflicts. Re-create it with `--recreate` (this deletes its
 documents; re-run the ingest afterwards, which is safe because ids are

@@ -6,6 +6,7 @@ import click
 from elasticsearch import Elasticsearch
 from elasticsearch import exceptions as es_exceptions
 
+from .dataverse import DEFAULT_NESTED_LIMIT
 from .ingest import ingest_directory
 
 
@@ -52,6 +53,13 @@ def main() -> None:
     is_flag=True,
     help="Delete and recreate the index first (applies the Dataverse mapping).",
 )
+@click.option(
+    "--max-nested-objects",
+    type=click.IntRange(min=1),
+    default=DEFAULT_NESTED_LIMIT,
+    show_default=True,
+    help="Index limit for nested objects (files) per dataset.",
+)
 def ingest(
     directory: Path,
     index: str,
@@ -61,12 +69,20 @@ def ingest(
     batch_size: int,
     normalize: bool,
     recreate: bool,
+    max_nested_objects: int,
 ) -> None:
     """Ingest all JSON files in DIRECTORY into an Elasticsearch index."""
     client = Elasticsearch(url, api_key=api_key)
     try:
         result = ingest_directory(
-            client, directory, index, recursive, batch_size, normalize, recreate
+            client,
+            directory,
+            index,
+            recursive,
+            batch_size,
+            normalize,
+            recreate,
+            max_nested_objects,
         )
     except es_exceptions.ConnectionError as e:
         raise click.ClickException(f"Cannot connect to Elasticsearch at {url}: {e}")

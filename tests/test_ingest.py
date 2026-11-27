@@ -197,12 +197,19 @@ def test_prepare_index_creates_with_mapping_only_when_missing():
     client = MagicMock()
     client.indices.exists.return_value.body = False
     assert prepare_index(client, "idx") is True
-    client.indices.create.assert_called_once_with(index="idx", mappings=INDEX_MAPPING)
+    client.indices.create.assert_called_once_with(
+        index="idx",
+        mappings=INDEX_MAPPING,
+        settings={"index.mapping.nested_objects.limit": 100_000},
+    )
 
     client = MagicMock()
     client.indices.exists.return_value.body = True
-    assert prepare_index(client, "idx") is False
+    assert prepare_index(client, "idx", nested_limit=50) is False
     client.indices.create.assert_not_called()
+    client.indices.put_settings.assert_called_once_with(
+        index="idx", settings={"index.mapping.nested_objects.limit": 50}
+    )
 
 
 def test_prepare_index_recreate_deletes_first():
