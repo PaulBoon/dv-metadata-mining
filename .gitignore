@@ -7,3 +7,4 @@ dist/
 
 # ignore all local data directory
 data/
+private/
