@@ -12,15 +12,22 @@ Elasticsearch index.
 
 ```bash
 uv sync
-docker compose up -d      # Elasticsearch 9 on :9200 and Kibana on :5601
+docker compose -f src/ingesting/elastic/docker-compose.yml up -d
+# Elasticsearch 9 on :9200 and Kibana on :5601
 ```
+
+Add `-f src/ingesting/elastic/docker-compose.yml` to every `docker compose`
+command, or run them from `src/ingesting/elastic/`.
 
 Wait until the services are up (`docker compose ps`; Kibana needs about a
 minute before http://localhost:5601 responds). In Kibana, create a data view
 for your index under *Stack Management → Data Views* to browse the documents
 in *Discover*. Security is disabled
-in `docker-compose.yml`; this is for local development only. Data is kept in
-the `esdata` volume (`docker compose down -v` removes it).
+in [`docker-compose.yml`](src/ingesting/elastic/docker-compose.yml); this is for
+local development only. Data is kept in the `esdata` volume (`docker compose
+down -v` removes it). The compose file sets the project name
+`dv-metadata-mining`, so the volume is `dv-metadata-mining_esdata` regardless of
+the directory it is run from.
 
 ## Usage
 
@@ -46,7 +53,7 @@ uv run dv-metadata-mining ingest ./metadata -i dataverse -r
 curl 'localhost:9200/dataverse/_search?q=title:foo&pretty'
 ```
 
-Also runnable as `uv run python -m dv_metadata_mining ingest ...`.
+Also runnable as `uv run python -m ingesting.elastic ingest ...`.
 
 ### Behaviour
 
@@ -67,7 +74,7 @@ Also runnable as `uv run python -m dv_metadata_mining ingest ...`.
 By default (`--normalize`) the tool prepares [Dataverse](https://dataverse.org)
 JSON (the `dataverse_json` export or the `/api/datasets` response) for
 searching. Both parts are implemented in
-[`dataverse.py`](src/dv_metadata_mining/dataverse.py).
+[`dataverse.py`](src/ingesting/elastic/dataverse.py).
 
 ### Why
 
@@ -148,7 +155,7 @@ entry of `dccd-location` the tool adds a `point`:
   Netherlands are indexed as given.
 
 Which compound fields hold points is set in `GEO_FIELDS` in
-[`dataverse.py`](src/dv_metadata_mining/dataverse.py), as (field, latitude
+[`dataverse.py`](src/ingesting/elastic/dataverse.py), as (field, latitude
 field, longitude field), so other fields can be added there.
 
 ```bash
@@ -275,7 +282,9 @@ Tests mock the Elasticsearch bulk API, so no running server is needed.
 
 Layout:
 
-- `src/dv_metadata_mining/ingest.py` – file discovery, loading, index creation and bulk indexing
-- `src/dv_metadata_mining/dataverse.py` – Dataverse normalization and index mapping
-- `src/dv_metadata_mining/cli.py` – click command line interface
-- `tests/` – pytest tests
+- `src/ingesting/elastic/` – ingesting JSON files into Elasticsearch
+  - `ingest.py` – file discovery, loading, index creation and bulk indexing
+  - `dataverse.py` – Dataverse normalization and index mapping
+  - `cli.py` – click command line interface
+  - `docker-compose.yml` – local Elasticsearch and Kibana
+- `tests/ingesting/elastic/` – pytest tests, mirroring `src/`

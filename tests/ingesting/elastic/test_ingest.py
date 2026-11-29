@@ -4,14 +4,14 @@ from unittest.mock import MagicMock, patch
 import pytest
 from click.testing import CliRunner
 
-from dv_metadata_mining.cli import main
-from dv_metadata_mining.dataverse import (
+from ingesting.elastic.cli import main
+from ingesting.elastic.dataverse import (
     INDEX_MAPPING,
     normalize_bounding_boxes,
     normalize_dataverse,
     normalize_locations,
 )
-from dv_metadata_mining.ingest import (
+from ingesting.elastic.ingest import (
     find_json_files,
     ingest_directory,
     load_documents,
@@ -63,7 +63,7 @@ def fake_bulk(client, actions, **kwargs):
 
 def test_ingest_directory_builds_actions_and_skips_invalid(data_dir):
     (data_dir / "bad.json").write_text("{not json")
-    with patch("dv_metadata_mining.ingest.helpers.streaming_bulk", fake_bulk):
+    with patch("ingesting.elastic.ingest.helpers.streaming_bulk", fake_bulk):
         result = ingest_directory(MagicMock(), data_dir, "idx", recursive=True)
 
     ids = [a["_id"] for a in fake_bulk.actions]
@@ -80,7 +80,7 @@ def test_ingest_directory_counts_failed_documents(data_dir):
         for _ in actions:
             yield False, {"index": {"error": "boom"}}
 
-    with patch("dv_metadata_mining.ingest.helpers.streaming_bulk", failing_bulk):
+    with patch("ingesting.elastic.ingest.helpers.streaming_bulk", failing_bulk):
         result = ingest_directory(MagicMock(), data_dir, "idx")
     assert result.documents_failed == 3
     assert result.documents_indexed == 0
@@ -88,8 +88,8 @@ def test_ingest_directory_counts_failed_documents(data_dir):
 
 def test_cli_ingest_success(data_dir):
     with (
-        patch("dv_metadata_mining.cli.Elasticsearch"),
-        patch("dv_metadata_mining.ingest.helpers.streaming_bulk", fake_bulk),
+        patch("ingesting.elastic.cli.Elasticsearch"),
+        patch("ingesting.elastic.ingest.helpers.streaming_bulk", fake_bulk),
     ):
         res = CliRunner().invoke(main, ["ingest", str(data_dir), "--index", "idx"])
     assert res.exit_code == 0, res.output
@@ -99,8 +99,8 @@ def test_cli_ingest_success(data_dir):
 def test_cli_exit_code_on_invalid_file(data_dir):
     (data_dir / "bad.json").write_text("nope")
     with (
-        patch("dv_metadata_mining.cli.Elasticsearch"),
-        patch("dv_metadata_mining.ingest.helpers.streaming_bulk", fake_bulk),
+        patch("ingesting.elastic.cli.Elasticsearch"),
+        patch("ingesting.elastic.ingest.helpers.streaming_bulk", fake_bulk),
     ):
         res = CliRunner().invoke(main, ["ingest", str(data_dir), "-i", "idx"])
     assert res.exit_code == 1
@@ -164,7 +164,7 @@ def test_normalize_leaves_other_documents_untouched():
 
 def test_ingest_normalizes_unless_raw(tmp_path):
     (tmp_path / "d.json").write_text(json.dumps(DATAVERSE_DOC))
-    with patch("dv_metadata_mining.ingest.helpers.streaming_bulk", fake_bulk):
+    with patch("ingesting.elastic.ingest.helpers.streaming_bulk", fake_bulk):
         ingest_directory(MagicMock(), tmp_path, "idx")
         normalized = fake_bulk.actions[0]["_source"]
         ingest_directory(MagicMock(), tmp_path, "idx", normalize=False)
@@ -270,7 +270,7 @@ def test_normalize_locations_ignores_other_blocks():
 
 def test_ingest_reports_location_warnings(tmp_path):
     (tmp_path / "d.json").write_text(json.dumps(location_doc(("5131905.0", "486845.0"))))
-    with patch("dv_metadata_mining.ingest.helpers.streaming_bulk", fake_bulk):
+    with patch("ingesting.elastic.ingest.helpers.streaming_bulk", fake_bulk):
         result = ingest_directory(MagicMock(), tmp_path, "idx")
     assert result.warnings[0].startswith("d.json: dccd-location")
     assert "point" not in locations(fake_bulk.actions[0]["_source"])[0]

@@ -13,11 +13,14 @@ dependencies = [
 ]
 
 [project.scripts]
-dv-metadata-mining = "dv_metadata_mining.cli:main"
+dv-metadata-mining = "ingesting.elastic.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.12.13,<0.13.0"]
 build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "ingesting"
 
 [dependency-groups]
 dev = [

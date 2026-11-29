@@ -108,7 +108,7 @@ def ingest_directory(
     """Index every JSON file in ``directory`` into ``index``.
 
     With ``normalize``, Dataverse metadata is flattened and a new index gets
-    the Dataverse mapping (see :mod:`dv_metadata_mining.dataverse`).
+    the Dataverse mapping (see :mod:`ingesting.elastic.dataverse`).
     """
     if normalize or recreate:
         prepare_index(client, index, recreate, normalize, nested_limit)

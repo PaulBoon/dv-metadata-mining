@@ -1,3 +1,6 @@
+# Fixed project name, so the volume stays "dv-metadata-mining_esdata" wherever this file lives
+name: dv-metadata-mining
+
 services:
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:9.0.0
