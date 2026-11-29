@@ -1,0 +1,35 @@
+# Copy to data/config.yml (the default location of --config) and adjust.
+# The directory of this file is the root of the application's data, unless
+# data_dir is set (relative to this file).
+# data_dir: .
+
+# Settings for all repositories; a repository can override each of them.
+defaults:
+  format: dataverse_json     # Dataverse exporter; also prefixes the run directory names
+  delay: 0.5                 # pause between export requests; 1 is roughly 0.1-1 s, 0 is none
+  overlap_minutes: 60        # an update starts this long before the previous run began
+  keep_replaced: false       # keep replaced metadata files (gzipped) in the run directory
+  # targets: [mongo, elastic]  # default: every target configured below
+
+# Where the metadata is loaded. Leave out a target to not use it.
+targets:
+  mongo:
+    uri: mongodb://localhost:27017
+    database: dv_metadata
+  elastic:
+    url: http://localhost:9200
+    # api_key_env: ELASTICSEARCH_API_KEY   # environment variable that holds an API key
+
+repositories:
+  - url: https://dataverse.nl            # name defaults to the host name
+  - url: https://ssh.datastations.nl
+  - url: https://phys-techsciences.datastations.nl
+  - url: https://lifesciences.datastations.nl
+  - url: https://archaeology.datastations.nl
+    name: archaeology
+    targets: [elastic]                   # only this target
+    delay: 1
+    # oai_url: https://archaeology.datastations.nl/oai   # default: <url>/oai
+    # set: some_set                      # restrict to an OAI-PMH set
+    # collection: arch                   # MongoDB collection, default: name
+    # index: arch                        # Elasticsearch index, default: name

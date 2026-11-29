@@ -329,3 +329,10 @@ def test_normalize_bounding_boxes_ignores_other_blocks():
     blocks = {"geospatial": {"geographicBoundingBox": "odd"}, "citation": {}}
     normalize_bounding_boxes(blocks)
     assert blocks["geospatial"] == {"geographicBoundingBox": "odd"}
+
+
+def test_ingest_only_the_given_files_with_ids_relative_to_the_directory(data_dir):
+    with patch("ingesting.elastic.ingest.helpers.streaming_bulk", fake_bulk):
+        result = ingest_directory(MagicMock(), data_dir, "idx", files=[data_dir / "sub" / "b.json"])
+    assert [a["_id"] for a in fake_bulk.actions] == ["sub/b.json"]
+    assert result.files_found == 1

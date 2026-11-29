@@ -17,13 +17,14 @@ dv-metadata-mining = "ingesting.elastic.ingest_cli:main"
 dv-export-api = "harvesting.dv_export_api_cli:main"
 oai-pmh = "harvesting.oai_pmh_cli:main"
 json-to-mongo = "ingesting.mongo.json_to_mongo:main"
+dv-orchestrate = "orchestration.workflow_cli:main"
 
 [build-system]
 requires = ["uv_build>=0.12.13,<0.13.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-module-name = ["harvesting", "ingesting"]
+module-name = ["harvesting", "ingesting", "orchestration"]
 
 # Dependencies per component; "uv sync" installs all of them. To install only
 # one: uv sync --no-default-groups --group harvesting
@@ -36,12 +37,15 @@ harvesting = [
 mongo = [
     "pymongo>=4.20",
 ]
+orchestration = [
+    "pyyaml>=6",
+]
 dev = [
     "pytest>=9.2.0",
 ]
 
 [tool.uv]
-default-groups = ["dev", "harvesting", "mongo"]
+default-groups = ["dev", "harvesting", "mongo", "orchestration"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

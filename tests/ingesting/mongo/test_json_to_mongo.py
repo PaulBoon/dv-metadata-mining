@@ -12,6 +12,9 @@ class FakeCollection:
     def insert_many(self, docs, ordered=True):
         self.docs.extend(docs)
 
+    def delete_many(self, query):
+        self.docs = [d for d in self.docs if d["_source_file"] != query["_source_file"]]
+
 
 @pytest.fixture
 def data_dir(tmp_path):
@@ -59,3 +62,23 @@ def test_load_skips_invalid_json_and_oversized_documents(data_dir, monkeypatch, 
     assert len(coll.docs) == 6 and all(d["_source_file"] != "big.json" for d in coll.docs)
     assert "1 files failed to parse; 1 documents skipped" in captured.out
     assert "bad.json" in captured.err and "exceeds" in captured.err
+
+
+def test_load_only_the_given_files_and_return_counts(data_dir):
+    coll = FakeCollection()
+    counts = json_to_mongo.load(str(data_dir), coll, files=[data_dir / "a.json", data_dir / "sub" / "b.json"])
+    assert sorted(d["_source_file"] for d in coll.docs) == ["a.json", "sub/b.json"]
+    assert counts == (2, 0, 0)
+
+
+def test_load_with_replace_does_not_duplicate_and_keeps_old_documents_of_bad_files(data_dir):
+    coll = FakeCollection()
+    json_to_mongo.load(str(data_dir), coll, replace=True)
+    (data_dir / "a.json").write_text(json.dumps({"title": "A2"}))
+    (data_dir / "list.json").write_text("{not json")
+    json_to_mongo.load(str(data_dir), coll, replace=True)
+
+    titles = sorted(d["title"] for d in coll.docs if "title" in d)
+    assert titles == ["A2", "B"]
+    assert sorted(d["n"] for d in coll.docs if "n" in d) == [1, 2]  # the unparsable file kept its documents
+    assert len(coll.docs) == 6

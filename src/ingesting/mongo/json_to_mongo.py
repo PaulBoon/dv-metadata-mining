@@ -45,18 +45,32 @@ def iter_docs(path: Path):
             yield data
 
 
-def load(directory: str, coll):
+def load(directory: str, coll, files: list[Path] | None = None, replace: bool = False):
+    """Insert the documents of the JSON files in ``directory`` into ``coll``.
+
+    ``files`` limits the load to those files (default: all .json and .jsonl
+    files below ``directory``). With ``replace``, documents that came from the
+    same file (``_source_file``) are deleted first, so loading a changed file
+    again does not leave duplicates.
+
+    Returns the number of inserted documents, failed files and skipped documents.
+    """
     root = Path(directory)
-    files = [p for p in root.rglob("*") if p.suffix in (".json", ".jsonl")]
+    if files is None:
+        files = [p for p in root.rglob("*") if p.suffix in (".json", ".jsonl")]
     print(f"Found {len(files)} files")
 
     batch, total, bad, oversized = [], 0, 0, 0
     for i, path in enumerate(files, 1):
         try:
-            for doc in iter_docs(path):
+            source_file = str(path.relative_to(root))
+            docs = list(iter_docs(path))  # parse first, so a bad file keeps its old documents
+            if replace:
+                coll.delete_many({"_source_file": source_file})
+            for doc in docs:
                 if not isinstance(doc, dict):
                     doc = {"value": doc}
-                doc["_source_file"] = str(path.relative_to(root))
+                doc["_source_file"] = source_file
                 try:
                     size = len(encode(doc))
                 except (OverflowError, InvalidDocument) as e:
@@ -85,6 +99,7 @@ def load(directory: str, coll):
         total += len(batch)
     print(f"Inserted {total} documents; {bad} files failed to parse; "
           f"{oversized} documents skipped (too large / not encodable)")
+    return total, bad, oversized
 
 
 def inspect(coll):

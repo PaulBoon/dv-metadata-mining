@@ -2,11 +2,13 @@
 
 Tools for mining [Dataverse](https://dataverse.org) metadata: harvest metadata
 from repositories, then load the JSON into MongoDB (to explore it) or
-Elasticsearch (to search it).
+Elasticsearch (to search it), and keep both up to date.
 
 ```
 harvesting ──► JSON/XML files ──► ingesting/mongo     explore the structure
                               └─► ingesting/elastic   search, filter, map
+
+orchestration: init and update of configured repositories, using the above
 ```
 
 | Component | Purpose | Commands | Docs |
@@ -14,6 +16,9 @@ harvesting ──► JSON/XML files ──► ingesting/mongo     explore the st
 | [`src/harvesting`](src/harvesting) | Download metadata with the Dataverse export API or OAI-PMH | `dv-export-api`, `oai-pmh` | [README](src/harvesting/README.md) |
 | [`src/ingesting/elastic`](src/ingesting/elastic) | Index JSON files in Elasticsearch, with Dataverse normalization, geo fields and a Kibana | `dv-metadata-mining` | [README](src/ingesting/elastic/README.md) |
 | [`src/ingesting/mongo`](src/ingesting/mongo) | Load JSON files into MongoDB and inspect their fields | `json-to-mongo` | [README](src/ingesting/mongo/README.md) |
+| [`src/orchestration`](src/orchestration) | Harvest and load repositories configured in a YAML file, with `init` and resumable `update` commands; uses the code above as libraries | `dv-orchestrate` | [README](src/orchestration/README.md) |
+
+__NOTE__ While the mongo ingest is using the json 'as-as', the elastic ingest tries to improve the 'mapping' with a little knowledge of the Dataverse json structure. Also it tries to add the geographical coordinates in a way that Elastic search can use them. 
 
 ## Requirements
 
@@ -39,9 +44,21 @@ for how to start it.
 
 ## Example
 
+Harvest a repository and keep it up to date (see the
+[orchestration README](src/orchestration/README.md)):
+
+```bash
+cp src/orchestration/config.example.yml data/config.yml    # edit it
+docker compose -f src/ingesting/elastic/docker-compose.yml up -d
+docker compose -f src/ingesting/mongo/docker-compose.yml up -d
+uv run dv-orchestrate init dataverse.nl      # once; resumable
+uv run dv-orchestrate update                 # regularly
+```
+
+Or step by step with the separate tools:
+
 ```bash
 uv run dv-export-api https://demo.dataverse.org -f pids.txt --parent-dir ./exports --skip-existing
-docker compose -f src/ingesting/elastic/docker-compose.yml up -d
 uv run dv-metadata-mining ingest ./exports/metadata_demo.dataverse.org -i demo -r
 ```
 
@@ -62,11 +79,14 @@ src/
   ingesting/
     elastic/             ingest.py, ingest_cli.py, dataverse.py, docker-compose.yml
     mongo/               json_to_mongo.py, docker-compose.yml
+  orchestration/         config.py, layout.py, workflow.py, targets.py, workflow_cli.py
 tests/
   harvesting/
   ingesting/elastic/
   ingesting/mongo/
+  orchestration/
 ```
 
 Modules have plain Python names (underscores), so they can be imported:
 `from harvesting import oai_pmh`, `from ingesting.elastic import ingest`.
+The orchestration uses the other packages as libraries.

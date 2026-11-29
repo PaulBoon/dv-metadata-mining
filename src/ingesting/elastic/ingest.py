@@ -104,15 +104,20 @@ def ingest_directory(
     normalize: bool = True,
     recreate: bool = False,
     nested_limit: int = DEFAULT_NESTED_LIMIT,
+    files: list[Path] | None = None,
 ) -> IngestResult:
     """Index every JSON file in ``directory`` into ``index``.
+
+    ``files`` limits the ingest to those files (default: all files found in
+    ``directory``); document ids stay relative to ``directory``.
 
     With ``normalize``, Dataverse metadata is flattened and a new index gets
     the Dataverse mapping (see :mod:`ingesting.elastic.dataverse`).
     """
     if normalize or recreate:
         prepare_index(client, index, recreate, normalize, nested_limit)
-    files = find_json_files(directory, recursive)
+    if files is None:
+        files = find_json_files(directory, recursive)
     result = IngestResult(files_found=len(files))
     actions = _actions(files, directory, index, result, normalize)
     for ok, item in helpers.streaming_bulk(
