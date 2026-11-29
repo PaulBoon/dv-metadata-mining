@@ -287,5 +287,5 @@ Layout:
 
 - `ingest.py` – file discovery, loading, index creation and bulk indexing
 - `dataverse.py` – Dataverse normalization and index mapping
-- `cli.py` – click command line interface
+- `ingest_cli.py` – click command line interface of `ingest.py`
 - `docker-compose.yml` – local Elasticsearch and Kibana

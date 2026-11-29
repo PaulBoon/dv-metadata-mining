@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [project.scripts]
-dv-metadata-mining = "ingesting.elastic.cli:main"
+dv-metadata-mining = "ingesting.elastic.ingest_cli:main"
 dv-export-api = "harvesting.dv_export_api_cli:main"
 oai-pmh = "harvesting.oai_pmh_cli:main"
 json-to-mongo = "ingesting.mongo.json_to_mongo:main"

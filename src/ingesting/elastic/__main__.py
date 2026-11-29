@@ -1,3 +1,3 @@
-from .cli import main
+from .ingest_cli import main
 
 main()

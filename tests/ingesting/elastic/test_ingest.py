@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from click.testing import CliRunner
 
-from ingesting.elastic.cli import main
+from ingesting.elastic.ingest_cli import main
 from ingesting.elastic.dataverse import (
     INDEX_MAPPING,
     normalize_bounding_boxes,
@@ -88,7 +88,7 @@ def test_ingest_directory_counts_failed_documents(data_dir):
 
 def test_cli_ingest_success(data_dir):
     with (
-        patch("ingesting.elastic.cli.Elasticsearch"),
+        patch("ingesting.elastic.ingest_cli.Elasticsearch"),
         patch("ingesting.elastic.ingest.helpers.streaming_bulk", fake_bulk),
     ):
         res = CliRunner().invoke(main, ["ingest", str(data_dir), "--index", "idx"])
@@ -99,7 +99,7 @@ def test_cli_ingest_success(data_dir):
 def test_cli_exit_code_on_invalid_file(data_dir):
     (data_dir / "bad.json").write_text("nope")
     with (
-        patch("ingesting.elastic.cli.Elasticsearch"),
+        patch("ingesting.elastic.ingest_cli.Elasticsearch"),
         patch("ingesting.elastic.ingest.helpers.streaming_bulk", fake_bulk),
     ):
         res = CliRunner().invoke(main, ["ingest", str(data_dir), "-i", "idx"])

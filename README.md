@@ -60,7 +60,7 @@ layout of `src/`:
 src/
   harvesting/            dv_export_api.py, oai_pmh.py and their *_cli.py
   ingesting/
-    elastic/             ingest.py, dataverse.py, cli.py, docker-compose.yml
+    elastic/             ingest.py, ingest_cli.py, dataverse.py, docker-compose.yml
     mongo/               json_to_mongo.py, docker-compose.yml
 tests/
   harvesting/
