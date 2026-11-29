@@ -1,4 +1,4 @@
-"""Harvest a repository and load it into its targets, in resumable stages.
+"""Harvest a repository and ingest it into its targets, in resumable stages.
 
 Every run (``init`` is a full harvest, ``update`` asks the OAI-PMH endpoint only
 for datasets changed since the previous run) goes through these stages, which
@@ -8,7 +8,7 @@ are recorded in the run's ``run.json``:
 2. ``harvest``      export the metadata of those PIDs into the run's metadata/
 3. ``merge``        move the files into the repository's metadata/ (replacing
                     older versions) and add the PIDs to its identifiers.txt
-4. ``load:<target>`` load the run's files into MongoDB and/or Elasticsearch
+4. ``ingest:<target>`` ingest the run's files into MongoDB and/or Elasticsearch
 
 A run that stops, fails or is interrupted is resumed by the next ``init`` or
 ``update``: finished stages are skipped, and the harvest skips datasets that
@@ -95,13 +95,13 @@ class Workflow:
             self.log(f"starting update {run.directory.name} (changes since {_oai_date(run.state.from_date)})")
         return self._execute(run, accept_failures)
 
-    def load(self, target_names: list[str] | None = None, accept_failures: bool = False) -> None:
-        """Load every dataset in the repository's metadata/ into the targets again."""
+    def ingest(self, target_names: list[str] | None = None, accept_failures: bool = False) -> None:
+        """Ingest every dataset in the repository's metadata/ into the targets again."""
         files = self.layout.dataset_files(read_identifiers(self.layout.identifiers_file))
         if not files:
             raise WorkflowError("no harvested datasets; run init first")
         for name in target_names or self.repository.targets:
-            self._load_target(name, files, accept_failures)
+            self._ingest_target(name, files, accept_failures)
 
     def status(self) -> dict:
         last = self.layout.last_complete_run()
@@ -124,7 +124,7 @@ class Workflow:
             (STAGE_MERGE, lambda: self._merge(run)),
         ]
         for name in self.repository.targets:
-            stages.append((f"load:{name}", lambda name=name: self._load_run(run, name, accept_failures)))
+            stages.append((f"ingest:{name}", lambda name=name: self._ingest_run(run, name, accept_failures)))
         for stage, action in stages:
             if run.is_done(stage):
                 continue
@@ -206,22 +206,22 @@ class Workflow:
         with path.open("rb") as source, gzip.open(run.replaced_dir / (path.name + ".gz"), "wb") as archive:
             shutil.copyfileobj(source, archive)
 
-    def _load_run(self, run: Run, target: str, accept_failures: bool) -> None:
+    def _ingest_run(self, run: Run, target: str, accept_failures: bool) -> None:
         files = self.layout.dataset_files(read_identifiers(run.identifiers_file))
-        self._load_target(target, files, accept_failures)
+        self._ingest_target(target, files, accept_failures)
 
-    def _load_target(self, name: str, files: list[Path], accept_failures: bool) -> None:
+    def _ingest_target(self, name: str, files: list[Path], accept_failures: bool) -> None:
         if not files:
-            self.log(f"{name}: nothing to load")
+            self.log(f"{name}: nothing to ingest")
             return
         settings = getattr(self.config, name)
         try:
-            result = targets.LOADERS[name](settings, self.repository, self.layout.metadata_dir, files)
+            result = targets.INGESTERS[name](settings, self.repository, self.layout.metadata_dir, files)
         except Exception as e:  # connection problems of any client library
-            raise WorkflowError(f"{name}: loading failed: {e}") from e
+            raise WorkflowError(f"{name}: ingesting failed: {e}") from e
         for message in result.messages:
             self.log(f"{name}: {message}")
-        self.log(f"{name}: loaded {result.loaded}, failed {result.failed}")
+        self.log(f"{name}: ingested {result.ingested}, failed {result.failed}")
         if result.failed and not accept_failures:
             raise WorkflowError(f"{name}: {result.failed} failures; run again to retry, or use --accept-failures")
 

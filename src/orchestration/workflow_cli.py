@@ -31,7 +31,7 @@ repositories_argument = click.argument("repositories", nargs=-1)
 )
 @click.pass_context
 def main(ctx: click.Context, config_path: Path) -> None:
-    """Harvest Dataverse metadata and load it into MongoDB and Elasticsearch."""
+    """Harvest Dataverse metadata and ingest it into MongoDB and Elasticsearch."""
     try:
         ctx.obj = load_config(config_path)
     except ConfigError as e:
@@ -88,9 +88,9 @@ def update(config: Config, repositories: tuple[str, ...], accept_failures: bool)
 @click.option("--target", "-t", "targets", multiple=True, type=click.Choice(TARGET_TYPES), help="Only this target.")
 @accept_failures_option
 @click.pass_obj
-def load(config: Config, repositories: tuple[str, ...], targets: tuple[str, ...], accept_failures: bool) -> None:
-    """Load all harvested metadata again into the targets, for example a new one."""
-    run_for_repositories(config, repositories, lambda w: w.load(list(targets) or None, accept_failures))
+def ingest(config: Config, repositories: tuple[str, ...], targets: tuple[str, ...], accept_failures: bool) -> None:
+    """Ingest all harvested metadata again into the targets, for example a new one."""
+    run_for_repositories(config, repositories, lambda w: w.ingest(list(targets) or None, accept_failures))
 
 
 @main.command()

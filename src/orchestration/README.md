@@ -27,7 +27,7 @@ defaults:                  # for all repositories; each can override them
   overlap_minutes: 60      # an update starts this long before the previous run began
   keep_replaced: false     # keep replaced metadata files (gzipped) in the run
 
-targets:                   # where to load; leave out what you do not use
+targets:                   # where to ingest; leave out what you do not use
   mongo:   {uri: "mongodb://localhost:27017", database: dv_metadata}
   elastic: {url: "http://localhost:9200", api_key_env: ELASTICSEARCH_API_KEY}
 
@@ -44,8 +44,8 @@ repositories:
 | `name` | host name of `url` | Directory below `repositories/`, and the default MongoDB collection and Elasticsearch index |
 | `oai_url` | `<url>/oai` | OAI-PMH endpoint, used to list the datasets (and what changed) |
 | `set` | – | Only harvest this OAI-PMH set |
-| `format` | `dataverse_json` | Dataverse exporter. Only JSON formats can be loaded into the targets |
-| `targets` | all configured | Which of `mongo` and `elastic` to load into |
+| `format` | `dataverse_json` | Dataverse exporter. Only JSON formats can be ingested into the targets |
+| `targets` | all configured | Which of `mongo` and `elastic` to ingest into |
 | `collection`, `index` | `name` | MongoDB collection, Elasticsearch index |
 | `delay` | `0` | Scale of the randomized pause between export requests |
 | `overlap_minutes` | `60` | See [update](#update) |
@@ -102,14 +102,14 @@ harmless). `update` needs a completed run, so run `init` first.
    files to the repository's `identifiers.txt`. With `keep_replaced: true`, the
    replaced files are first stored gzipped in the run's `replaced/` directory,
    to be able to track changes at the cost of some disk space.
-4. **load** – for each target, read the run's `identifiers.txt`, construct the
-   file names from it, and load these files from the repository's `metadata/`.
+4. **ingest** – for each target, read the run's `identifiers.txt`, construct the
+   file names from it, and ingest these files from the repository's `metadata/`.
    A changed dataset replaces its earlier documents: in MongoDB the documents
    with the same `_source_file` are deleted first, in Elasticsearch the document
    id (the file name) is the same.
 
-The Elasticsearch load uses the [Dataverse normalization](../ingesting/elastic/README.md#dataverse-normalization).
-The MongoDB load stores the JSON as it is, plus a `_source_file` field.
+The Elasticsearch ingest uses the [Dataverse normalization](../ingesting/elastic/README.md#dataverse-normalization).
+The MongoDB ingest stores the JSON as it is, plus a `_source_file` field.
 
 ### Stopping and resuming
 
@@ -118,24 +118,26 @@ so that an interruption never leaves a partial file. If a run is interrupted
 (Ctrl-C, a crash, a network failure) or a stage fails, run the same command
 again: it **resumes** the unfinished run instead of starting a new one. Finished
 stages are skipped, datasets that were already exported are not requested
-again, and a target that was already loaded is not loaded again. The run is
+again, and a target that was already ingested is not ingested again. The run is
 only complete, and used as the starting point of the next update, when all
 stages are done. Only one command should run for a repository at a time.
 
 ### Failures
 
-If some datasets cannot be exported, or some documents cannot be loaded, the
+If some datasets cannot be exported, or some documents cannot be ingested, the
 command reports them, exits with a non-zero status and leaves the run
 unfinished; running it again retries them. If a failure is permanent, finish
 the run anyway with `--accept-failures`. The failed datasets are then listed in
 `run.json` and are not in `identifiers.txt`; a later update only fetches them
 again if they change. One repository failing does not stop the others.
 
-### load
+### ingest
 
-`uv run dv-orchestrate load [REPOSITORY...] [-t mongo|elastic]` loads *all*
-harvested datasets of a repository into the targets again, for example into
-a new target or after changing a mapping.
+`uv run dv-orchestrate ingest [REPOSITORY...] [-t mongo|elastic]` ingests *all*
+harvested datasets of a repository into the targets again, without harvesting,
+for example into a newly configured target. Existing documents are replaced.
+An Elasticsearch mapping is only applied when the index is created, so after a
+mapping change the index has to be deleted first.
 
 ### status
 
@@ -152,7 +154,7 @@ latest completed run, and the stages of an unfinished run.
 - Old runs are not compressed or removed; each is small, since its metadata is
   moved to the repository. `keep_replaced` is the only way old versions are kept.
 - The targets are not checked for their availability before a run starts; a
-  target that is down fails its load stage, after which the run can be resumed.
+  target that is down fails its ingest stage, after which the run can be resumed.
 
 ## Library use
 
@@ -170,7 +172,7 @@ Workflow(config, config.repositories["dataverse.nl"]).update()
 `harvesting.dv_export_api.export_dataset_metadata_for_pids`,
 `ingesting.mongo.json_to_mongo.load` and
 `ingesting.elastic.ingest.ingest_directory`; `layout.py` holds the directory
-layout and run state, `config.py` the configuration, `targets.py` the loaders and
+layout and run state, `config.py` the configuration, `targets.py` the ingesters and
 `workflow_cli.py` the command line.
 
 ## Tests

@@ -1,7 +1,7 @@
 # dv-metadata-mining
 
 Tools for mining [Dataverse](https://dataverse.org) metadata: harvest metadata
-from repositories, then load the JSON into MongoDB (to explore it) or
+from repositories, then ingest the JSON into MongoDB (to explore it) or
 Elasticsearch (to search it), and keep both up to date.
 
 ```
@@ -16,7 +16,7 @@ orchestration: init and update of configured repositories, using the above
 | [`src/harvesting`](src/harvesting) | Download metadata with the Dataverse export API or OAI-PMH | `dv-export-api`, `oai-pmh` | [README](src/harvesting/README.md) |
 | [`src/ingesting/elastic`](src/ingesting/elastic) | Index JSON files in Elasticsearch, with Dataverse normalization, geo fields and a Kibana | `dv-metadata-mining` | [README](src/ingesting/elastic/README.md) |
 | [`src/ingesting/mongo`](src/ingesting/mongo) | Load JSON files into MongoDB and inspect their fields | `json-to-mongo` | [README](src/ingesting/mongo/README.md) |
-| [`src/orchestration`](src/orchestration) | Harvest and load repositories configured in a YAML file, with `init` and resumable `update` commands; uses the code above as libraries | `dv-orchestrate` | [README](src/orchestration/README.md) |
+| [`src/orchestration`](src/orchestration) | Harvest and ingest repositories configured in a YAML file, with `init` and resumable `update` commands; uses the code above as libraries | `dv-orchestrate` | [README](src/orchestration/README.md) |
 
 __NOTE__ While the mongo ingest is using the json 'as-as', the elastic ingest tries to improve the 'mapping' with a little knowledge of the Dataverse json structure. Also it tries to add the geographical coordinates in a way that Elastic search can use them. 
 
@@ -24,6 +24,11 @@ __NOTE__ While the mongo ingest is using the json 'as-as', the elastic ingest tr
 
 - [uv](https://docs.astral.sh/uv/) (manages Python ≥ 3.11 and dependencies)
 - Docker with Compose, for the local Elasticsearch/Kibana and MongoDB
+  Commands to start the compose in this project: 
+  ```bash
+  docker compose -f src/ingesting/mongo/docker-compose.yml up -d
+  docker compose -f src/ingesting/elastic/docker-compose.yml up -d
+  ```
 
 ## Setup
 

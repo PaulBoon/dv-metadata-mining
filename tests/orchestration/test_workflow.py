@@ -12,7 +12,7 @@ from harvesting import oai_pmh
 from orchestration import targets
 from orchestration.config import load_config
 from orchestration.layout import RepositoryDir
-from orchestration.targets import LoadResult
+from orchestration.targets import IngestResult
 from orchestration.workflow import Workflow, WorkflowError
 
 OAI = (
@@ -82,18 +82,18 @@ def dataverse():
 
 
 @pytest.fixture
-def loaded(monkeypatch):
-    """Replace the target loaders; records (target, file names) of every load."""
+def ingested(monkeypatch):
+    """Replace the target ingesters; records (target, file names) of every ingest."""
     calls = []
 
     def fake(name):
-        def load(settings, repository, metadata_dir, files):
+        def ingest(settings, repository, metadata_dir, files):
             calls.append((name, sorted(f.name for f in files)))
-            return LoadResult(loaded=len(files))
+            return IngestResult(ingested=len(files))
 
-        return load
+        return ingest
 
-    monkeypatch.setattr(targets, "LOADERS", {"mongo": fake("mongo"), "elastic": fake("elastic")})
+    monkeypatch.setattr(targets, "INGESTERS", {"mongo": fake("mongo"), "elastic": fake("elastic")})
     return calls
 
 
@@ -117,7 +117,7 @@ def metadata(tmp_path):
     return {p.name: json.loads(p.read_text()) for p in sorted((tmp_path / "repositories/repo/metadata").iterdir())}
 
 
-def test_init_harvests_merges_and_loads(tmp_path, dataverse, loaded):
+def test_init_harvests_merges_and_ingests(tmp_path, dataverse, ingested):
     dataverse.publish("doi:10.1/A", "2026-11-01T00:00:00Z")
     dataverse.publish("doi:10.1/B", "2026-11-02T00:00:00Z")
     config = make_config(tmp_path, dataverse)
@@ -132,15 +132,15 @@ def test_init_harvests_merges_and_loads(tmp_path, dataverse, loaded):
     assert list(run.metadata_dir.iterdir()) == []  # merged files are moved out
     assert run.state.complete and run.state.from_date is None
     assert dataverse.oai_requests[0].get("from") is None
-    assert loaded == [("mongo", [A_FILE, B_FILE]), ("elastic", [A_FILE, B_FILE])]
+    assert ingested == [("mongo", [A_FILE, B_FILE]), ("elastic", [A_FILE, B_FILE])]
 
 
-def test_update_harvests_only_changes_and_replaces_files(tmp_path, dataverse, loaded):
+def test_update_harvests_only_changes_and_replaces_files(tmp_path, dataverse, ingested):
     dataverse.publish("doi:10.1/A", "2026-11-01T00:00:00Z")
     dataverse.publish("doi:10.1/B", "2026-11-02T00:00:00Z")
     config = make_config(tmp_path, dataverse, overlap_minutes=30)
     workflow_for(config, T0).init()
-    loaded.clear()
+    ingested.clear()
 
     dataverse.publish("doi:10.1/B", "2026-11-29T12:10:00Z", version=2)
     dataverse.publish("doi:10.1/C", "2026-11-29T12:20:00Z")
@@ -152,22 +152,22 @@ def test_update_harvests_only_changes_and_replaces_files(tmp_path, dataverse, lo
     assert metadata(tmp_path)[B_FILE]["version"] == 2
     assert metadata(tmp_path)[A_FILE]["version"] == 1
     assert (tmp_path / "repositories/repo/identifiers.txt").read_text() == "doi:10.1/A\ndoi:10.1/B\ndoi:10.1/C\n"
-    assert loaded == [("mongo", [B_FILE, C_FILE]), ("elastic", [B_FILE, C_FILE])]
+    assert ingested == [("mongo", [B_FILE, C_FILE]), ("elastic", [B_FILE, C_FILE])]
 
 
-def test_update_without_changes_still_completes(tmp_path, dataverse, loaded):
+def test_update_without_changes_still_completes(tmp_path, dataverse, ingested):
     dataverse.publish("doi:10.1/A", "2026-11-01T00:00:00Z")
     config = make_config(tmp_path, dataverse)
     workflow_for(config, T0).init()
-    loaded.clear()
+    ingested.clear()
 
     run = workflow_for(config, T0 + timedelta(days=1)).update()
     assert run.state.complete
     assert (run.directory / "identifiers.txt").read_text() == ""
-    assert loaded == []
+    assert ingested == []
 
 
-def test_init_twice_and_update_before_init_are_refused(tmp_path, dataverse, loaded):
+def test_init_twice_and_update_before_init_are_refused(tmp_path, dataverse, ingested):
     dataverse.publish("doi:10.1/A", "2026-11-01T00:00:00Z")
     config = make_config(tmp_path, dataverse)
     with pytest.raises(WorkflowError, match="run init first"):
@@ -178,7 +178,7 @@ def test_init_twice_and_update_before_init_are_refused(tmp_path, dataverse, load
     workflow_for(config, T0 + timedelta(days=1)).init(force=True)
 
 
-def test_failed_exports_stop_the_run_and_resume_retries_only_those(tmp_path, dataverse, loaded):
+def test_failed_exports_stop_the_run_and_resume_retries_only_those(tmp_path, dataverse, ingested):
     dataverse.publish("doi:10.1/A", "2026-11-01T00:00:00Z")
     dataverse.publish("doi:10.1/B", "2026-11-02T00:00:00Z")
     dataverse.broken.add("doi:10.1/B")
@@ -191,7 +191,7 @@ def test_failed_exports_stop_the_run_and_resume_retries_only_those(tmp_path, dat
     assert not run.state.complete and run.state.stages == ["identifiers"]
     assert run.state.failures[0]["pid"] == "doi:10.1/B"
     assert (run.metadata_dir / A_FILE).exists()  # kept, and not requested again on resume
-    assert loaded == []
+    assert ingested == []
 
     dataverse.broken.clear()
     requests_before = len(dataverse.oai_requests)
@@ -203,7 +203,7 @@ def test_failed_exports_stop_the_run_and_resume_retries_only_those(tmp_path, dat
     assert sorted(metadata(tmp_path)) == [A_FILE, B_FILE]
 
 
-def test_accept_failures_completes_without_the_failed_datasets(tmp_path, dataverse, loaded):
+def test_accept_failures_completes_without_the_failed_datasets(tmp_path, dataverse, ingested):
     dataverse.publish("doi:10.1/A", "2026-11-01T00:00:00Z")
     dataverse.publish("doi:10.1/B", "2026-11-02T00:00:00Z")
     dataverse.broken.add("doi:10.1/B")
@@ -213,19 +213,19 @@ def test_accept_failures_completes_without_the_failed_datasets(tmp_path, dataver
 
     assert run.state.complete and [f["pid"] for f in run.state.failures] == ["doi:10.1/B"]
     assert (tmp_path / "repositories/repo/identifiers.txt").read_text() == "doi:10.1/A\n"
-    assert loaded[0] == ("mongo", [A_FILE])
+    assert ingested[0] == ("mongo", [A_FILE])
 
 
-def test_failed_load_resumes_at_that_target(tmp_path, dataverse, monkeypatch):
+def test_failed_ingest_resumes_at_that_target(tmp_path, dataverse, monkeypatch):
     dataverse.publish("doi:10.1/A", "2026-11-01T00:00:00Z")
     config = make_config(tmp_path, dataverse)
     calls = []
-    outcomes = iter([LoadResult(loaded=0, failed=1, messages=["boom"]), LoadResult(loaded=1)])
+    outcomes = iter([IngestResult(ingested=0, failed=1, messages=["boom"]), IngestResult(ingested=1)])
     monkeypatch.setattr(
         targets,
-        "LOADERS",
+        "INGESTERS",
         {
-            "mongo": lambda *args: calls.append("mongo") or LoadResult(loaded=1),
+            "mongo": lambda *args: calls.append("mongo") or IngestResult(ingested=1),
             "elastic": lambda *args: calls.append("elastic") or next(outcomes),
         },
     )
@@ -234,22 +234,22 @@ def test_failed_load_resumes_at_that_target(tmp_path, dataverse, monkeypatch):
         workflow_for(config, T0).init()
     workflow_for(config, T0 + timedelta(hours=1)).init()
 
-    assert calls == ["mongo", "elastic", "elastic"]  # mongo is not loaded again
+    assert calls == ["mongo", "elastic", "elastic"]  # mongo is not ingested again
 
 
-def test_loader_exceptions_become_workflow_errors(tmp_path, dataverse, monkeypatch):
+def test_ingester_exceptions_become_workflow_errors(tmp_path, dataverse, monkeypatch):
     dataverse.publish("doi:10.1/A", "2026-11-01T00:00:00Z")
     config = make_config(tmp_path, dataverse, targets=["mongo"])
 
     def unreachable(*args):
         raise ConnectionError("connection refused")
 
-    monkeypatch.setattr(targets, "LOADERS", {"mongo": unreachable})
-    with pytest.raises(WorkflowError, match="mongo: loading failed: connection refused"):
+    monkeypatch.setattr(targets, "INGESTERS", {"mongo": unreachable})
+    with pytest.raises(WorkflowError, match="mongo: ingesting failed: connection refused"):
         workflow_for(config, T0).init()
 
 
-def test_unreachable_oai_endpoint_is_a_workflow_error(tmp_path, dataverse, loaded, monkeypatch):
+def test_unreachable_oai_endpoint_is_a_workflow_error(tmp_path, dataverse, ingested, monkeypatch):
     monkeypatch.setattr(oai_pmh, "MAX_RETRIES", 0)  # no backoff pauses
     config = make_config(tmp_path, dataverse)
     dataverse.server.shutdown()
@@ -258,7 +258,7 @@ def test_unreachable_oai_endpoint_is_a_workflow_error(tmp_path, dataverse, loade
         workflow_for(config, T0).init()
 
 
-def test_keep_replaced_stores_old_versions_gzipped(tmp_path, dataverse, loaded):
+def test_keep_replaced_stores_old_versions_gzipped(tmp_path, dataverse, ingested):
     dataverse.publish("doi:10.1/A", "2026-11-01T00:00:00Z")
     config = make_config(tmp_path, dataverse, keep_replaced=True)
     workflow_for(config, T0).init()
@@ -270,18 +270,18 @@ def test_keep_replaced_stores_old_versions_gzipped(tmp_path, dataverse, loaded):
     assert metadata(tmp_path)[A_FILE]["version"] == 2
 
 
-def test_load_loads_everything_into_the_chosen_target(tmp_path, dataverse, loaded):
+def test_ingest_ingests_everything_into_the_chosen_target(tmp_path, dataverse, ingested):
     dataverse.publish("doi:10.1/A", "2026-11-01T00:00:00Z")
     dataverse.publish("doi:10.1/B", "2026-11-02T00:00:00Z")
     config = make_config(tmp_path, dataverse)
     workflow_for(config, T0).init()
-    loaded.clear()
+    ingested.clear()
 
-    workflow_for(config, T0).load(["elastic"])
-    assert loaded == [("elastic", [A_FILE, B_FILE])]
+    workflow_for(config, T0).ingest(["elastic"])
+    assert ingested == [("elastic", [A_FILE, B_FILE])]
 
 
-def test_status_and_progress_messages(tmp_path, dataverse, loaded):
+def test_status_and_progress_messages(tmp_path, dataverse, ingested):
     dataverse.publish("doi:10.1/A", "2026-11-01T00:00:00Z")
     config = make_config(tmp_path, dataverse)
     assert workflow_for(config, T0).status()["datasets"] == 0

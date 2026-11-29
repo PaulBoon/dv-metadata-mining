@@ -1,7 +1,7 @@
-"""Loading harvested metadata files into the configured targets.
+"""Ingesting harvested metadata files into the configured targets.
 
-Both loaders replace what is already stored for a file (documents of the same
-file in MongoDB, the same document id in Elasticsearch), so loading the same
+Both ingesters replace what is already stored for a file (documents of the same
+file in MongoDB, the same document id in Elasticsearch), so ingesting the same
 files again is safe.
 """
 
@@ -13,13 +13,13 @@ from .config import ElasticTarget, MongoTarget, Repository
 
 
 @dataclass
-class LoadResult:
-    loaded: int = 0
+class IngestResult:
+    ingested: int = 0
     failed: int = 0
     messages: list[str] = field(default_factory=list)
 
 
-def load_mongo(target: MongoTarget, repository: Repository, metadata_dir: Path, files: list[Path]) -> LoadResult:
+def ingest_mongo(target: MongoTarget, repository: Repository, metadata_dir: Path, files: list[Path]) -> IngestResult:
     from pymongo import MongoClient
 
     from ingesting.mongo import json_to_mongo
@@ -33,10 +33,10 @@ def load_mongo(target: MongoTarget, repository: Repository, metadata_dir: Path, 
     messages = []
     if bad_files or skipped:
         messages.append(f"{bad_files} files failed to parse, {skipped} documents skipped (see stderr)")
-    return LoadResult(inserted, bad_files + skipped, messages)
+    return IngestResult(inserted, bad_files + skipped, messages)
 
 
-def load_elastic(target: ElasticTarget, repository: Repository, metadata_dir: Path, files: list[Path]) -> LoadResult:
+def ingest_elastic(target: ElasticTarget, repository: Repository, metadata_dir: Path, files: list[Path]) -> IngestResult:
     from elasticsearch import Elasticsearch
 
     from ingesting.elastic.ingest import ingest_directory
@@ -48,7 +48,7 @@ def load_elastic(target: ElasticTarget, repository: Repository, metadata_dir: Pa
     finally:
         client.close()
     messages = [f"warning: {w}" for w in result.warnings] + [f"error: {e}" for e in result.errors]
-    return LoadResult(result.documents_indexed, result.files_failed + result.documents_failed, messages)
+    return IngestResult(result.documents_indexed, result.files_failed + result.documents_failed, messages)
 
 
-LOADERS = {"mongo": load_mongo, "elastic": load_elastic}
+INGESTERS = {"mongo": ingest_mongo, "elastic": ingest_elastic}

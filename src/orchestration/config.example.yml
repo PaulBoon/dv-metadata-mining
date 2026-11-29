@@ -11,7 +11,7 @@ defaults:
   keep_replaced: false       # keep replaced metadata files (gzipped) in the run directory
   # targets: [mongo, elastic]  # default: every target configured below
 
-# Where the metadata is loaded. Leave out a target to not use it.
+# Where the metadata is ingested. Leave out a target to not use it.
 targets:
   mongo:
     uri: mongodb://localhost:27017
