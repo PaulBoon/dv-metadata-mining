@@ -1,0 +1,15 @@
+# Fixed project name, so the volume stays "json-metadata_mongodb_data" wherever this file lives
+name: json-metadata
+
+services:
+  mongodb:
+    image: mongo:8
+    container_name: mongodb
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - mongodb_data:/data/db
+
+volumes:
+  mongodb_data:

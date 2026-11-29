@@ -1,7 +1,7 @@
 [project]
 name = "dv-metadata-mining"
 version = "0.1.0"
-description = "Command line tool for ingesting JSON metadata files into Elasticsearch"
+description = "Harvest Dataverse metadata and ingest it into Elasticsearch or MongoDB"
 readme = "README.md"
 authors = [
     { name = "paulboon", email = "paul.boon@dans.knaw.nl" }
@@ -14,18 +14,34 @@ dependencies = [
 
 [project.scripts]
 dv-metadata-mining = "ingesting.elastic.cli:main"
+dv-export-api = "harvesting.dv_export_api_cli:main"
+oai-pmh = "harvesting.oai_pmh_cli:main"
+json-to-mongo = "ingesting.mongo.json_to_mongo:main"
 
 [build-system]
 requires = ["uv_build>=0.12.13,<0.13.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-module-name = "ingesting"
+module-name = ["harvesting", "ingesting"]
 
+# Dependencies per component; "uv sync" installs all of them. To install only
+# one: uv sync --no-default-groups --group harvesting
 [dependency-groups]
+harvesting = [
+    "requests>=2.34",
+    "rich>=15",
+    "rich-argparse>=1.8",
+]
+mongo = [
+    "pymongo>=4.20",
+]
 dev = [
     "pytest>=9.2.0",
 ]
+
+[tool.uv]
+default-groups = ["dev", "harvesting", "mongo"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
